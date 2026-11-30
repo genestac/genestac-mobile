@@ -81,18 +81,22 @@ export type AggravatingFactor =
   | 'stairs'
   | 'sleeping';
 
+export type PainMapStatus = 'pending' | 'completed' | 'rejected';
+
 export interface PatientPainMap {
   id: string;
-  patient_id?: string;
-  body_region: BodyRegionId;
-  body_region_label: string;
+  patient_id?: string | null;
+  body_region: BodyRegionId[] | string[] | BodyRegionId | string;
+  body_region_label: string[] | string;
   additional_regions?: BodyRegionId[];
   pain_score: number; // 0 to 10
-  pain_type: PainType[];
-  duration: PainDuration;
-  aggravating_factors: AggravatingFactor[];
-  notes?: string;
+  pain_type: PainType[] | string[];
+  duration: PainDuration | string;
+  aggravating_factors: AggravatingFactor[] | string[];
+  notes?: string | null;
+  status?: PainMapStatus | string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface ClinicalAssessment {
@@ -100,11 +104,11 @@ export interface ClinicalAssessment {
   patient_id?: string;
   doctor_id?: string;
   diagnosis: string;
-  flexion_degrees: number; // Range of motion flexion (e.g. 95)
-  extension_degrees: number; // Range of motion extension (e.g. 5)
-  walking_distance_meters: number;
-  stairs_difficulty: boolean;
-  squat_difficulty: boolean;
+  flexion_degrees?: number;
+  extension_degrees?: number;
+  walking_distance_meters?: number;
+  stairs_difficulty?: boolean;
+  squat_difficulty?: boolean;
   created_at: string;
 }
 
@@ -117,17 +121,18 @@ export interface TreatmentOutcome {
   created_at?: string;
 }
 
-export interface PainOutcomeVisit {
+export interface ClinicalPainProtocolRecord {
   id: string;
-  visit_name: string; // e.g. "Day 1 (Initial)", "3 Weeks Later", "6 Weeks Later"
-  visit_date: string;
-  pain_score: number;
-  flexion_degrees: number;
-  extension_degrees: number;
-  walking_distance_meters: number;
-  weight_kg: number;
-  daily_steps: number;
-  exercise_compliance_pct: number;
+  protocol_name: string;
+  category: string;
+  downtime: string;
+  indication: string;
+  primary_focus: string;
+  theme_color: string;
+  bg_tint: string;
+  badge_color: string;
+  default_note: string;
+  display_order?: number;
 }
 
 export interface AICClinicalSummaryResult {
@@ -137,136 +142,246 @@ export interface AICClinicalSummaryResult {
   alerts: string[];
 }
 
-const STORAGE_KEY_MAPS = '@genestac_pain_maps_v1';
-const STORAGE_KEY_VISITS = '@genestac_pain_visits_v1';
+export type PainProfileQuerySource =
+  | 'pain_assessment'
+  | 'ai_assessment'
+  | 'consultation_booking'
+  | 'treatment_plan_booking'
+  | 'patient_query';
 
-// Default initial outcome history for rich initial demonstration
-export const INITIAL_DEMO_VISITS: PainOutcomeVisit[] = [
-  {
-    id: 'v1',
-    visit_name: 'Day 1 (Initial Assessment)',
-    visit_date: '2026-08-10',
-    pain_score: 8,
-    flexion_degrees: 95,
-    extension_degrees: 15,
-    walking_distance_meters: 200,
-    weight_kg: 88,
-    daily_steps: 2000,
-    exercise_compliance_pct: 40,
-  },
-  {
-    id: 'v2',
-    visit_name: '3 Weeks Follow-up',
-    visit_date: '2026-08-31',
-    pain_score: 5,
-    flexion_degrees: 110,
-    extension_degrees: 10,
-    walking_distance_meters: 800,
-    weight_kg: 84,
-    daily_steps: 5200,
-    exercise_compliance_pct: 75,
-  },
-  {
-    id: 'v3',
-    visit_name: '6 Weeks Outcome',
-    visit_date: '2026-09-21',
-    pain_score: 3,
-    flexion_degrees: 120,
-    extension_degrees: 5,
-    walking_distance_meters: 2000,
-    weight_kg: 80,
-    daily_steps: 8500,
-    exercise_compliance_pct: 90,
-  },
-];
+export type PainProfileStatus =
+  | 'pending'
+  | 'reviewed'
+  | 'approved'
+  | 'completed'
+  | 'rejected';
 
-export async function loadPainMaps(): Promise<PatientPainMap[]> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY_MAPS);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.warn('Failed to load pain maps from storage:', e);
-  }
-  // Return default active pain map
-  return [
-    {
-      id: 'pm-1',
-      body_region: 'left_knee',
-      body_region_label: 'Left Knee',
-      pain_score: 8,
-      pain_type: ['Sharp', 'Burning'],
-      duration: '3_months',
-      aggravating_factors: ['walking', 'stairs'],
-      notes: 'Severe pain when ascending stairs or walking over 15 mins.',
-      created_at: new Date().toISOString(),
-    },
-  ];
+export interface PatientPainProfile {
+  id: string;
+  user_id: string;
+  pain_map_id?: string | null;
+  appointment_id?: string | null;
+  protocol_id?: string | null;
+  query_source: PainProfileQuerySource;
+  query_title: string;
+  query_text: string;
+  selected_plan?: string | null;
+  body_regions: string[];
+  body_region_labels: string[];
+  pain_score?: number | null;
+  pain_types: string[];
+  duration?: string | null;
+  aggravating_factors: string[];
+  ai_summary?: string | null;
+  ai_risk_level?: 'Low' | 'Moderate' | 'High' | null;
+  ai_recommendations: string[];
+  ai_alerts: string[];
+  preferred_mode?: string | null;
+  preferred_slot?: string | null;
+  status: PainProfileStatus | string;
+  doctor_notes?: string | null;
+  doctor_name?: string | null;
+  reviewed_by_doctor_id?: string | null;
+  reviewed_at?: string | null;
+  metadata?: Record<string, any>;
+  created_at: string;
+  updated_at?: string;
 }
 
-export async function savePainMap(map: PatientPainMap): Promise<PatientPainMap[]> {
+export interface CreatePatientPainProfileInput {
+  user_id?: string | null;
+  pain_map_id?: string | null;
+  appointment_id?: string | null;
+  protocol_id?: string | null;
+  query_source: PainProfileQuerySource;
+  query_title: string;
+  query_text: string;
+  selected_plan?: string | null;
+  body_regions?: string[];
+  body_region_labels?: string[];
+  pain_score?: number | null;
+  pain_types?: string[];
+  duration?: string | null;
+  aggravating_factors?: string[];
+  ai_summary?: string | null;
+  ai_risk_level?: 'Low' | 'Moderate' | 'High' | null;
+  ai_recommendations?: string[];
+  ai_alerts?: string[];
+  preferred_mode?: string | null;
+  preferred_slot?: string | null;
+  status?: PainProfileStatus;
+  metadata?: Record<string, any>;
+}
+
+const PAIN_DURATION_LABELS: Record<PainDuration, string> = {
+  '1_week': '1 week',
+  '2_weeks': '2 weeks',
+  '1_month': '1 month',
+  '3_months': '3 months',
+  '1_year': '1 year or longer',
+};
+
+/**
+ * Determine whether a category label belongs to Pain & Regeneration
+ */
+export function isPainRegenerationCategory(category?: string | null): boolean {
+  if (!category) return false;
+  const lower = category.toLowerCase();
+  return lower.includes('pain') || lower.includes('regenerat');
+}
+
+/**
+ * Map BodyRegionId list to human-readable region labels
+ */
+export function getBodyRegionLabels(regions: (BodyRegionId | string)[]): string[] {
+  return regions.map(
+    (id) => BODY_REGIONS.find((r) => r.id === id)?.label || String(id).replace(/_/g, ' ')
+  );
+}
+
+/**
+ * Build a concise, readable query text for a pain map assessment submission
+ */
+export function buildPainAssessmentQueryText(
+  map: Pick<PatientPainMap, 'pain_score' | 'pain_type' | 'duration' | 'aggravating_factors' | 'notes'>,
+  regionLabels: string[]
+): string {
+  const areaStr = regionLabels.length > 0 ? regionLabels.join(', ') : 'Unspecified area';
+  const durStr = PAIN_DURATION_LABELS[map.duration as PainDuration] || map.duration || 'unspecified duration';
+  const typesStr = Array.isArray(map.pain_type) && map.pain_type.length > 0
+    ? `${map.pain_type.join(', ')} pain`
+    : 'Pain';
+  const triggersStr = Array.isArray(map.aggravating_factors) && map.aggravating_factors.length > 0
+    ? ` Triggered by: ${map.aggravating_factors.join(', ')}.`
+    : '';
+  const notesStr = map.notes && map.notes.trim().length > 0
+    ? ` Notes: ${map.notes.trim()}`
+    : '';
+
+  return `${typesStr} in ${areaStr} (${map.pain_score}/10) for ${durStr}.${triggersStr}${notesStr}`.trim();
+}
+
+function parseJsonStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v));
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.map((v) => String(v)) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function normalizePatientPainProfileRow(row: any): PatientPainProfile {
+  return {
+    ...row,
+    body_regions: Array.isArray(row.body_regions) ? row.body_regions : [],
+    body_region_labels: Array.isArray(row.body_region_labels) ? row.body_region_labels : [],
+    pain_types: Array.isArray(row.pain_types) ? row.pain_types : [],
+    aggravating_factors: Array.isArray(row.aggravating_factors) ? row.aggravating_factors : [],
+    ai_recommendations: parseJsonStringArray(row.ai_recommendations),
+    ai_alerts: parseJsonStringArray(row.ai_alerts),
+    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+    status: row.status || 'pending',
+  };
+}
+
+/**
+ * Clear any legacy local storage pain cache so DB is the sole source of truth
+ */
+export async function clearPainLocalStorage(): Promise<void> {
   try {
-    const existing = await loadPainMaps();
-    const updated = [map, ...existing.filter((m) => m.id !== map.id)];
-    await AsyncStorage.setItem(STORAGE_KEY_MAPS, JSON.stringify(updated));
-    return updated;
+    await AsyncStorage.multiRemove([
+      '@genestac_pain_maps_v1',
+      '@genestac_pain_visits_v1',
+      '@genestac_pain_maps_v2',
+      '@genestac_pain_visits_v2',
+    ]);
   } catch (e) {
-    console.error('Failed to save pain map:', e);
-    return [];
+    console.warn('Failed to clear pain local storage:', e);
   }
 }
 
-export async function loadPainVisits(): Promise<PainOutcomeVisit[]> {
+/**
+ * Fetch clinical Pain & Regeneration protocols directly from Supabase (`clinical_pain_protocols`)
+ */
+export async function fetchClinicalPainProtocolsFromDb(): Promise<ClinicalPainProtocolRecord[]> {
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY_VISITS);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.warn('Failed to load pain visits from storage:', e);
-  }
-  return INITIAL_DEMO_VISITS;
-}
+    const { data, error } = await supabase
+      .from('clinical_pain_protocols')
+      .select('*')
+      .eq('is_active', true)
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: true });
 
-export async function savePainVisit(visit: PainOutcomeVisit): Promise<PainOutcomeVisit[]> {
-  try {
-    const existing = await loadPainVisits();
-    const updated = [...existing, visit];
-    await AsyncStorage.setItem(STORAGE_KEY_VISITS, JSON.stringify(updated));
-    return updated;
-  } catch (e) {
-    console.error('Failed to save pain visit:', e);
+    if (error) {
+      console.warn('fetchClinicalPainProtocolsFromDb error:', error.message);
+      return [];
+    }
+    return (data || []) as ClinicalPainProtocolRecord[];
+  } catch (err) {
+    console.warn('fetchClinicalPainProtocolsFromDb exception:', err);
     return [];
   }
 }
 
 /**
- * Generate AI Clinical Summary & Risk Prediction based on pain map & assessment history
+ * Fetch active Pain & Regeneration treatment plan names directly from Supabase (`clinical_pain_protocols`)
+ */
+export async function fetchClinicalPainTreatmentPlansFromDb(): Promise<string[]> {
+  try {
+    const { data, error } = await supabase
+      .from('clinical_pain_protocols')
+      .select('protocol_name')
+      .eq('is_active', true)
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      console.warn('fetchClinicalPainTreatmentPlansFromDb error:', error.message);
+      return [];
+    }
+    return (data || []).map((row: { protocol_name: string }) => row.protocol_name);
+  } catch (err) {
+    console.warn('fetchClinicalPainTreatmentPlansFromDb exception:', err);
+    return [];
+  }
+}
+
+/**
+ * Generate AI Clinical Summary & Risk Prediction based on user-entered pain map data
  */
 export function generateAIClinicalSummary(
   painMap: PatientPainMap,
   assessment?: ClinicalAssessment,
-  visits: PainOutcomeVisit[] = INITIAL_DEMO_VISITS,
   allRegions?: BodyRegionId[]
 ): AICClinicalSummaryResult {
-  const latestVisit = visits[visits.length - 1];
-  const firstVisit = visits[0];
-
-  const durationTextMap: Record<PainDuration, string> = {
-    '1_week': '1 week',
-    '2_weeks': '2 weeks',
-    '1_month': '1 month',
-    '3_months': '3 months',
-    '1_year': '1 year or longer',
-  };
-
-  const regions = allRegions && allRegions.length > 0 ? allRegions : [painMap.body_region];
-  const regionNames = regions.map(
-    (id) => BODY_REGIONS.find((r) => r.id === id)?.label || id.replace('_', ' ')
-  );
+  let regions: BodyRegionId[] = [];
+  if (allRegions && allRegions.length > 0) {
+    regions = allRegions;
+  } else if (Array.isArray(painMap.body_region)) {
+    regions = painMap.body_region as BodyRegionId[];
+  } else if (painMap.body_region) {
+    regions = [painMap.body_region as BodyRegionId];
+  }
+  const regionNames = getBodyRegionLabels(regions);
   const regionName = regionNames.join(', ');
   const typesStr = painMap.pain_type.length ? painMap.pain_type.join(', ') : 'Unspecified';
-  const factorsStr = painMap.aggravating_factors.length ? painMap.aggravating_factors.join(', ') : 'general movement';
+  const factorsStr = painMap.aggravating_factors.length
+    ? painMap.aggravating_factors.join(', ')
+    : '';
 
   let riskLevel: 'Low' | 'Moderate' | 'High' = 'Moderate';
-  if (painMap.pain_score >= 8 || painMap.duration === '1_year' || painMap.duration === '3_months' || regions.length >= 3) {
+  if (
+    painMap.pain_score >= 8 ||
+    painMap.duration === '1_year' ||
+    painMap.duration === '3_months' ||
+    regions.length >= 3
+  ) {
     riskLevel = 'High';
   } else if (painMap.pain_score <= 4 && regions.length === 1) {
     riskLevel = 'Low';
@@ -276,20 +391,9 @@ export function generateAIClinicalSummary(
   const recommendations: string[] = [];
 
   if (regions.length > 1) {
-    alerts.push(`Multi-site pain detected across ${regions.length} anatomical zones (${regionName}). Kinetic chain assessment advised.`);
-  }
-
-  if (firstVisit && latestVisit && visits.length > 1) {
-    if (latestVisit.pain_score > firstVisit.pain_score) {
-      alerts.push('ALERT: Patient showing poor response to treatment. Pain score has increased.');
-      riskLevel = 'High';
-    } else if (latestVisit.pain_score < firstVisit.pain_score) {
-      recommendations.push(`Positive trend detected: Pain reduced from ${firstVisit.pain_score}/10 to ${latestVisit.pain_score}/10.`);
-    }
-
-    if (latestVisit.flexion_degrees > firstVisit.flexion_degrees) {
-      recommendations.push(`Range of Motion improved: Joint flexion improved from ${firstVisit.flexion_degrees}° to ${latestVisit.flexion_degrees}°.`);
-    }
+    alerts.push(
+      `Multi-site pain detected across ${regions.length} anatomical zones (${regionName}). Kinetic chain assessment advised.`
+    );
   }
 
   if (painMap.pain_score >= 7) {
@@ -298,10 +402,32 @@ export function generateAIClinicalSummary(
     recommendations.push('Consider targeted PRP or joint regenerative therapy evaluation.');
   }
 
-  recommendations.push(`Targeted physical therapy for ${regionName} mobilization and strength.`);
-  recommendations.push('Monitor daily step count & exercise compliance in Genestac tracker.');
+  if (assessment?.flexion_degrees !== undefined || assessment?.walking_distance_meters !== undefined) {
+    const metrics: string[] = [];
+    if (assessment.flexion_degrees !== undefined) {
+      metrics.push(`flexion ${assessment.flexion_degrees}°`);
+    }
+    if (assessment.walking_distance_meters !== undefined) {
+      metrics.push(`${assessment.walking_distance_meters}m walking tolerance`);
+    }
+    if (metrics.length > 0) {
+      recommendations.push(`Recorded functional baseline: ${metrics.join(', ')}.`);
+    }
+  }
 
-  const summary = `Patient reports ${typesStr.toLowerCase()} pain across ${regions.length} area(s) (${regionName}) persisting for ${durationTextMap[painMap.duration]}. Current pain severity rated at ${painMap.pain_score}/10. Symptoms are noticeably aggravated by ${factorsStr}. Functional assessment indicates ${assessment?.walking_distance_meters || latestVisit?.walking_distance_meters || 200}m walking tolerance with ${assessment?.stairs_difficulty ? 'difficulty climbing stairs' : 'moderate mobility'}.`;
+  recommendations.push(`Targeted physical therapy for ${regionName} mobilization and strength.`);
+  recommendations.push('Monitor daily activity tolerance and symptom progression with your clinician.');
+
+  const durStr = PAIN_DURATION_LABELS[painMap.duration as PainDuration] || painMap.duration;
+  const triggerPhrase = factorsStr
+    ? `Symptoms are aggravated by ${factorsStr}.`
+    : 'No specific aggravating triggers were selected.';
+  const notesPhrase =
+    painMap.notes && painMap.notes.trim().length > 0
+      ? ` Patient notes: "${painMap.notes.trim()}".`
+      : '';
+
+  const summary = `Patient reports ${typesStr.toLowerCase()} pain across ${regions.length} area(s) (${regionName}) persisting for ${durStr}. Current pain severity rated at ${painMap.pain_score}/10. ${triggerPhrase}${notesPhrase}`;
 
   return {
     summary,
@@ -320,16 +446,33 @@ export async function savePainMapSupabase(
   try {
     const { data: sessionData } = await supabase.auth.getSession();
     const patientId = sessionData?.session?.user?.id;
+    if (!patientId) {
+      Alert.alert('Sign In Required', 'Please sign in to save your pain assessment.');
+      return null;
+    }
+
+    const regionsArray = Array.isArray(map.body_region)
+      ? map.body_region
+      : typeof map.body_region === 'string' && map.body_region.length > 0
+      ? [map.body_region]
+      : [];
+
+    const labelsArray = Array.isArray(map.body_region_label)
+      ? map.body_region_label
+      : typeof map.body_region_label === 'string' && map.body_region_label.length > 0
+      ? [map.body_region_label]
+      : [];
 
     const payload = {
       patient_id: patientId,
-      body_region: map.body_region,
-      body_region_label: map.body_region_label,
+      body_region: regionsArray,
+      body_region_label: labelsArray,
       pain_score: map.pain_score,
-      pain_type: map.pain_type,
+      pain_type: Array.isArray(map.pain_type) ? map.pain_type : [],
       duration: map.duration,
-      aggravating_factors: map.aggravating_factors,
-      notes: map.notes || '',
+      aggravating_factors: Array.isArray(map.aggravating_factors) ? map.aggravating_factors : [],
+      notes: map.notes || null,
+      status: map.status || 'pending',
     };
 
     const { data, error } = await supabase
@@ -341,34 +484,41 @@ export async function savePainMapSupabase(
     if (error) {
       console.warn('Supabase patient_pain_maps insert error:', error.message);
       Alert.alert('Supabase DB Error', `Failed to insert into patient_pain_maps: ${error.message}`);
-      await savePainMap(map as PatientPainMap);
       return null;
     }
 
     const saved = data as PatientPainMap;
-    await savePainMap(saved);
-
-    // Automatically insert treatment_outcomes record with user_id (doctor fills details on review)
-    if (patientId) {
-      const outcomePayload = {
-        user_id: patientId,
-      };
-
-      const { error: outcomeError } = await supabase
-        .from('treatment_outcomes')
-        .insert(outcomePayload);
-
-      if (outcomeError) {
-        console.warn('Supabase treatment_outcomes info:', outcomeError.message);
-      }
-    }
-
     return saved;
   } catch (err: any) {
     console.error('savePainMapSupabase error:', err);
     Alert.alert('Supabase Error', err?.message || 'Failed to insert record into Supabase');
-    await savePainMap(map as PatientPainMap);
     return null;
+  }
+}
+
+/**
+ * Supabase API: Delete Pain Map from `patient_pain_maps` table
+ */
+export async function deletePainMapSupabase(mapId: string): Promise<boolean> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const userId = sessionData?.session?.user?.id;
+    if (!userId) return false;
+
+    const { error } = await supabase
+      .from('patient_pain_maps')
+      .delete()
+      .eq('id', mapId)
+      .eq('patient_id', userId);
+
+    if (error) {
+      console.warn('deletePainMapSupabase error:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('deletePainMapSupabase exception:', err);
+    return false;
   }
 }
 
@@ -379,21 +529,25 @@ export async function loadPainMapsSupabase(): Promise<PatientPainMap[]> {
   try {
     const { data: sessionData } = await supabase.auth.getSession();
     const userId = sessionData?.session?.user?.id;
-    if (userId) {
-      const { data, error } = await supabase
-        .from('patient_pain_maps')
-        .select('*')
-        .eq('patient_id', userId)
-        .order('created_at', { ascending: false });
+    if (!userId) return [];
 
-      if (!error && data && data.length > 0) {
-        return data as PatientPainMap[];
-      }
+    const { data, error } = await supabase
+      .from('patient_pain_maps')
+      .select('*')
+      .eq('patient_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('loadPainMapsSupabase error:', error.message);
+      return [];
+    }
+    if (data) {
+      return data as PatientPainMap[];
     }
   } catch (err) {
-    console.warn('loadPainMapsSupabase error, falling back to local:', err);
+    console.warn('loadPainMapsSupabase error:', err);
   }
-  return loadPainMaps();
+  return [];
 }
 
 /**
@@ -435,6 +589,27 @@ export async function saveTreatmentOutcomeSupabase(
 }
 
 /**
+ * Supabase API: Delete Treatment Outcome from `treatment_outcomes` table
+ */
+export async function deleteTreatmentOutcomeSupabase(outcomeId: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('treatment_outcomes')
+      .delete()
+      .eq('id', outcomeId);
+
+    if (error) {
+      console.warn('deleteTreatmentOutcomeSupabase error:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('deleteTreatmentOutcomeSupabase exception:', err);
+    return false;
+  }
+}
+
+/**
  * Supabase API: Fetch Treatment Outcomes for current user from `treatment_outcomes`
  */
 export async function loadTreatmentOutcomesSupabase(): Promise<TreatmentOutcome[]> {
@@ -456,5 +631,215 @@ export async function loadTreatmentOutcomesSupabase(): Promise<TreatmentOutcome[
     console.warn('loadTreatmentOutcomesSupabase error:', err);
   }
   return [];
+}
+
+/**
+ * Resolve clinical_pain_protocols UUID by protocol/plan name
+ */
+export async function fetchClinicalPainProtocolIdByName(
+  protocolName?: string | null
+): Promise<string | null> {
+  const cleanName = protocolName?.trim();
+  if (!cleanName) return null;
+  try {
+    const { data, error } = await supabase
+      .from('clinical_pain_protocols')
+      .select('id, protocol_name')
+      .ilike('protocol_name', cleanName)
+      .limit(1)
+      .maybeSingle();
+
+    if (error || !data?.id) {
+      return null;
+    }
+    return data.id as string;
+  } catch (err) {
+    console.warn('fetchClinicalPainProtocolIdByName error:', err);
+    return null;
+  }
+}
+
+/**
+ * Supabase API: Save a pain-related query into `public.patient_pain_profiles`
+ */
+export async function savePatientPainProfileSupabase(
+  input: CreatePatientPainProfileInput
+): Promise<PatientPainProfile | null> {
+  try {
+    let userId = input.user_id || null;
+    if (!userId) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      userId = sessionData?.session?.user?.id || null;
+    }
+
+    if (!userId) {
+      console.warn('savePatientPainProfileSupabase skipped: user is not authenticated');
+      return null;
+    }
+
+    const regions = Array.isArray(input.body_regions) ? input.body_regions : [];
+    const regionLabels =
+      Array.isArray(input.body_region_labels) && input.body_region_labels.length > 0
+        ? input.body_region_labels
+        : getBodyRegionLabels(regions);
+
+    const payload = {
+      user_id: userId,
+      pain_map_id: input.pain_map_id || null,
+      appointment_id: input.appointment_id || null,
+      protocol_id: input.protocol_id || null,
+      query_source: input.query_source,
+      query_title: input.query_title.trim() || 'Pain & Regeneration Query',
+      query_text: input.query_text.trim() || input.query_title.trim() || 'Pain & Regeneration Query',
+      selected_plan: input.selected_plan || null,
+      body_regions: regions,
+      body_region_labels: regionLabels,
+      pain_score: typeof input.pain_score === 'number' ? input.pain_score : null,
+      pain_types: Array.isArray(input.pain_types) ? input.pain_types : [],
+      duration: input.duration || null,
+      aggravating_factors: Array.isArray(input.aggravating_factors) ? input.aggravating_factors : [],
+      ai_summary: input.ai_summary || null,
+      ai_risk_level: input.ai_risk_level || null,
+      ai_recommendations: Array.isArray(input.ai_recommendations) ? input.ai_recommendations : [],
+      ai_alerts: Array.isArray(input.ai_alerts) ? input.ai_alerts : [],
+      preferred_mode: input.preferred_mode || null,
+      preferred_slot: input.preferred_slot || null,
+      status: input.status || 'pending',
+      metadata: input.metadata || {},
+    };
+
+    const { data, error } = await supabase
+      .from('patient_pain_profiles')
+      .insert(payload)
+      .select('*')
+      .single();
+
+    if (error) {
+      console.warn('Supabase patient_pain_profiles insert error:', error.message);
+      return null;
+    }
+
+    return normalizePatientPainProfileRow(data);
+  } catch (err) {
+    console.warn('savePatientPainProfileSupabase exception:', err);
+    return null;
+  }
+}
+
+/**
+ * Supabase API: Record a Pain & Regeneration consultation or treatment-plan query
+ * into `public.patient_pain_profiles`, resolving the protocol ID when a plan is selected.
+ */
+export async function recordPainConsultationQuerySupabase(params: {
+  userId: string;
+  appointmentId?: string | null;
+  category?: string | null;
+  selectedPlan?: string | null;
+  queryText: string;
+  preferredMode?: string | null;
+  preferredSlot?: string | null;
+  metadata?: Record<string, any>;
+  bodyRegions?: string[];
+  bodyRegionLabels?: string[];
+  painScore?: number | null;
+  painTypes?: string[];
+  duration?: string | null;
+  aggravatingFactors?: string[];
+  aiSummary?: string | null;
+  aiRiskLevel?: 'Low' | 'Moderate' | 'High' | null;
+  aiRecommendations?: string[];
+  aiAlerts?: string[];
+}): Promise<PatientPainProfile | null> {
+  const cleanPlan = params.selectedPlan?.trim() || null;
+  const protocolId = cleanPlan ? await fetchClinicalPainProtocolIdByName(cleanPlan) : null;
+  const isPlanBooking = Boolean(cleanPlan);
+
+  const querySource: PainProfileQuerySource = isPlanBooking
+    ? 'treatment_plan_booking'
+    : 'consultation_booking';
+
+  const queryTitle = cleanPlan
+    ? `Treatment Plan Query: ${cleanPlan}`
+    : 'Pain & Regeneration Consultation Query';
+
+  return savePatientPainProfileSupabase({
+    user_id: params.userId,
+    appointment_id: params.appointmentId || null,
+    protocol_id: protocolId,
+    query_source: querySource,
+    query_title: queryTitle,
+    query_text: params.queryText,
+    selected_plan: cleanPlan,
+    body_regions: params.bodyRegions,
+    body_region_labels: params.bodyRegionLabels,
+    pain_score: params.painScore,
+    pain_types: params.painTypes,
+    duration: params.duration,
+    aggravating_factors: params.aggravatingFactors,
+    ai_summary: params.aiSummary,
+    ai_risk_level: params.aiRiskLevel,
+    ai_recommendations: params.aiRecommendations,
+    ai_alerts: params.aiAlerts,
+    preferred_mode: params.preferredMode || null,
+    preferred_slot: params.preferredSlot || null,
+    status: 'pending',
+    metadata: {
+      category: params.category || 'Pain & Regenerative',
+      ...(params.metadata || {}),
+    },
+  });
+}
+
+/**
+ * Supabase API: Load all stored pain queries for current user from `public.patient_pain_profiles`
+ */
+export async function loadPatientPainProfilesSupabase(): Promise<PatientPainProfile[]> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const userId = sessionData?.session?.user?.id;
+    if (!userId) return [];
+
+    const { data, error } = await supabase
+      .from('patient_pain_profiles')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('loadPatientPainProfilesSupabase error:', error.message);
+      return [];
+    }
+
+    return (data || []).map(normalizePatientPainProfileRow);
+  } catch (err) {
+    console.warn('loadPatientPainProfilesSupabase exception:', err);
+    return [];
+  }
+}
+
+/**
+ * Supabase API: Delete a stored query from `public.patient_pain_profiles`
+ */
+export async function deletePatientPainProfileSupabase(profileId: string): Promise<boolean> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const userId = sessionData?.session?.user?.id;
+    if (!userId) return false;
+
+    const { error } = await supabase
+      .from('patient_pain_profiles')
+      .delete()
+      .eq('id', profileId)
+      .eq('user_id', userId);
+
+    if (error) {
+      console.warn('deletePatientPainProfileSupabase error:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('deletePatientPainProfileSupabase exception:', err);
+    return false;
+  }
 }
 

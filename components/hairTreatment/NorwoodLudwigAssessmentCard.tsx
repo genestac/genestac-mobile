@@ -34,14 +34,15 @@ export function NorwoodLudwigAssessmentCard({
   onUpdateAssessment,
 }: NorwoodLudwigAssessmentCardProps) {
   const [activePattern, setActivePattern] = useState<HairLossPattern>(
-    assessment.pattern || "norwood"
+    assessment.pattern || "norwood",
   );
-  const [selectedStage, setSelectedStage] = useState<NorwoodStage | LudwigStage>(
-    assessment.selectedStage || "Stage III"
-  );
-  const [isUpdateModalVisible, setIsUpdateModalVisible] = useState<boolean>(false);
+  const [selectedStage, setSelectedStage] = useState<
+    NorwoodStage | LudwigStage
+  >(assessment.selectedStage || "Stage III");
+  const [isUpdateModalVisible, setIsUpdateModalVisible] =
+    useState<boolean>(false);
   const [tempStatus, setTempStatus] = useState<StabilizationStatus>(
-    assessment.stabilizationStatus || "Active Regrowth"
+    assessment.stabilizationStatus || "Active Regrowth",
   );
 
   const meta = getStageMetadata(activePattern, selectedStage);
@@ -98,10 +99,10 @@ export function NorwoodLudwigAssessmentCard({
         tempStatus === "Active Regrowth"
           ? 88
           : tempStatus === "Stabilized (No Progression)"
-          ? 80
-          : tempStatus === "Early Stabilization"
-          ? 65
-          : 45,
+            ? 80
+            : tempStatus === "Early Stabilization"
+              ? 65
+              : 45,
       recommendedTherapies: meta.treatments,
       notes: `Updated hair loss assessment to ${meta.title}. Stabilization status: ${tempStatus}.`,
     };
@@ -110,26 +111,55 @@ export function NorwoodLudwigAssessmentCard({
     setIsUpdateModalVisible(false);
     Alert.alert(
       "Assessment Saved",
-      `Your profile is now tracking ${selectedStage} with status "${tempStatus}".`
+      `Your profile is now tracking ${selectedStage} with status "${tempStatus}".`,
     );
   };
 
   // Render Anatomical Scalp SVG Illustration based on Stage
-  const renderScalpGraphic = (stage: NorwoodStage | LudwigStage, pattern: HairLossPattern) => {
+  const renderScalpGraphic = (
+    stage: NorwoodStage | LudwigStage,
+    pattern: HairLossPattern,
+  ) => {
     const isNorwood = pattern === "norwood";
 
     return (
       <View style={styles.scalpSvgWrapper}>
-        <Svg width={140} height={150} viewBox="0 0 140 150">
+        <Svg width={90} height={96} viewBox="0 0 140 150">
           {/* Head & Scalp Silhouette Oval */}
-          <Ellipse cx="70" cy="78" rx="52" ry="60" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="2.5" />
+          <Ellipse
+            cx="70"
+            cy="78"
+            rx="52"
+            ry="60"
+            fill="#F8FAFC"
+            stroke="#CBD5E1"
+            strokeWidth="2.5"
+          />
 
           {/* Ears */}
-          <Path d="M 17,72 C 12,68 12,85 17,86" stroke="#94A3B8" strokeWidth="2" fill="none" />
-          <Path d="M 123,72 C 128,68 128,85 123,86" stroke="#94A3B8" strokeWidth="2" fill="none" />
+          <Path
+            d="M 17,72 C 12,68 12,85 17,86"
+            stroke="#94A3B8"
+            strokeWidth="2"
+            fill="none"
+          />
+          <Path
+            d="M 123,72 C 128,68 128,85 123,86"
+            stroke="#94A3B8"
+            strokeWidth="2"
+            fill="none"
+          />
 
           {/* Nose tip / Forehead guide */}
-          <Line x1="70" y1="20" x2="70" y2="28" stroke="#94A3B8" strokeWidth="2" strokeLinecap="round" />
+          <Line
+            x1="70"
+            y1="20"
+            x2="70"
+            y2="28"
+            stroke="#94A3B8"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
 
           {isNorwood ? (
             /* NORWOOD MALE PATTERN SCALP VISUALIZATION */
@@ -176,7 +206,15 @@ export function NorwoodLudwigAssessmentCard({
                     fill="#334155"
                   />
                   {/* Vertex thinning spot */}
-                  <Circle cx="70" cy="85" r="14" fill="#F8FAFC" stroke="#F43F5E" strokeWidth="2" strokeDasharray="3,3" />
+                  <Circle
+                    cx="70"
+                    cy="85"
+                    r="14"
+                    fill="#F8FAFC"
+                    stroke="#F43F5E"
+                    strokeWidth="2"
+                    strokeDasharray="3,3"
+                  />
                   <Circle cx="70" cy="85" r="6" fill="#FECDD3" opacity="0.6" />
                 </G>
               )}
@@ -184,11 +222,24 @@ export function NorwoodLudwigAssessmentCard({
               {stage === "Stage IV" && (
                 <G>
                   {/* Frontal Tuft */}
-                  <Path d="M 52,56 C 60,52 80,52 88,56 C 85,68 55,68 52,56 Z" fill="#334155" />
+                  <Path
+                    d="M 52,56 C 60,52 80,52 88,56 C 85,68 55,68 52,56 Z"
+                    fill="#334155"
+                  />
                   {/* Bridge band */}
-                  <Path d="M 26,75 Q 70,72 114,75 C 114,83 26,83 26,75 Z" fill="#475569" />
+                  <Path
+                    d="M 26,75 Q 70,72 114,75 C 114,83 26,83 26,75 Z"
+                    fill="#475569"
+                  />
                   {/* Vertex bare circle */}
-                  <Circle cx="70" cy="94" r="17" fill="#F8FAFC" stroke="#F43F5E" strokeWidth="2" />
+                  <Circle
+                    cx="70"
+                    cy="94"
+                    r="17"
+                    fill="#F8FAFC"
+                    stroke="#F43F5E"
+                    strokeWidth="2"
+                  />
                 </G>
               )}
 
@@ -197,16 +248,40 @@ export function NorwoodLudwigAssessmentCard({
                   {/* Isolated small frontal island */}
                   <Circle cx="70" cy="56" r="9" fill="#475569" />
                   {/* Narrowing bridge */}
-                  <Line x1="32" y1="78" x2="108" y2="78" stroke="#64748B" strokeWidth="3" strokeDasharray="4,4" />
+                  <Line
+                    x1="32"
+                    y1="78"
+                    x2="108"
+                    y2="78"
+                    stroke="#64748B"
+                    strokeWidth="3"
+                    strokeDasharray="4,4"
+                  />
                   {/* Large vertex bareness */}
-                  <Ellipse cx="70" cy="95" rx="22" ry="16" fill="#F8FAFC" stroke="#F43F5E" strokeWidth="2" />
+                  <Ellipse
+                    cx="70"
+                    cy="95"
+                    rx="22"
+                    ry="16"
+                    fill="#F8FAFC"
+                    stroke="#F43F5E"
+                    strokeWidth="2"
+                  />
                 </G>
               )}
 
               {stage === "Stage VI" && (
                 <G>
                   {/* No bridge, wide bare expanse */}
-                  <Ellipse cx="70" cy="74" rx="36" ry="32" fill="#F8FAFC" stroke="#F43F5E" strokeWidth="2" />
+                  <Ellipse
+                    cx="70"
+                    cy="74"
+                    rx="36"
+                    ry="32"
+                    fill="#F8FAFC"
+                    stroke="#F43F5E"
+                    strokeWidth="2"
+                  />
                   <Text />
                 </G>
               )}
@@ -218,7 +293,15 @@ export function NorwoodLudwigAssessmentCard({
                     d="M 22,95 C 22,126 118,126 118,95 C 118,112 22,112 22,95 Z"
                     fill="#475569"
                   />
-                  <Ellipse cx="70" cy="70" rx="42" ry="38" fill="#F8FAFC" stroke="#EF4444" strokeWidth="2" />
+                  <Ellipse
+                    cx="70"
+                    cy="70"
+                    rx="42"
+                    ry="38"
+                    fill="#F8FAFC"
+                    stroke="#EF4444"
+                    strokeWidth="2"
+                  />
                 </G>
               )}
             </G>
@@ -233,55 +316,131 @@ export function NorwoodLudwigAssessmentCard({
 
               {/* Parting line widening variations */}
               {stage === "Grade I-1" && (
-                <Line x1="70" y1="48" x2="70" y2="95" stroke="#F8FAFC" strokeWidth="3" strokeLinecap="round" />
+                <Line
+                  x1="70"
+                  y1="48"
+                  x2="70"
+                  y2="95"
+                  stroke="#F8FAFC"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
               )}
 
               {stage === "Grade I-2" && (
                 <G>
-                  <Path d="M 68,48 Q 63,70 66,95 L 74,95 Q 77,70 72,48 Z" fill="#F8FAFC" />
-                  <Line x1="70" y1="48" x2="70" y2="95" stroke="#F472B6" strokeWidth="2" strokeDasharray="2,2" />
+                  <Path
+                    d="M 68,48 Q 63,70 66,95 L 74,95 Q 77,70 72,48 Z"
+                    fill="#F8FAFC"
+                  />
+                  <Line
+                    x1="70"
+                    y1="48"
+                    x2="70"
+                    y2="95"
+                    stroke="#F472B6"
+                    strokeWidth="2"
+                    strokeDasharray="2,2"
+                  />
                 </G>
               )}
 
               {stage === "Grade I-3" && (
                 <G>
-                  <Path d="M 65,48 Q 58,72 63,100 L 77,100 Q 82,72 75,48 Z" fill="#F8FAFC" />
-                  <Ellipse cx="70" cy="76" rx="14" ry="18" fill="#FCE7F3" opacity="0.6" />
+                  <Path
+                    d="M 65,48 Q 58,72 63,100 L 77,100 Q 82,72 75,48 Z"
+                    fill="#F8FAFC"
+                  />
+                  <Ellipse
+                    cx="70"
+                    cy="76"
+                    rx="14"
+                    ry="18"
+                    fill="#FCE7F3"
+                    opacity="0.6"
+                  />
                 </G>
               )}
 
               {stage === "Grade II-1" && (
                 <G>
-                  <Ellipse cx="70" cy="76" rx="20" ry="24" fill="#F8FAFC" stroke="#EC4899" strokeWidth="2" strokeDasharray="3,3" />
-                  <Path d="M 62,48 Q 50,72 58,105 L 82,105 Q 90,72 78,48 Z" fill="#F8FAFC" />
+                  <Ellipse
+                    cx="70"
+                    cy="76"
+                    rx="20"
+                    ry="24"
+                    fill="#F8FAFC"
+                    stroke="#EC4899"
+                    strokeWidth="2"
+                    strokeDasharray="3,3"
+                  />
+                  <Path
+                    d="M 62,48 Q 50,72 58,105 L 82,105 Q 90,72 78,48 Z"
+                    fill="#F8FAFC"
+                  />
                 </G>
               )}
 
               {stage === "Grade II-2" && (
                 <G>
-                  <Ellipse cx="70" cy="78" rx="26" ry="28" fill="#F8FAFC" stroke="#EC4899" strokeWidth="2.5" />
+                  <Ellipse
+                    cx="70"
+                    cy="78"
+                    rx="26"
+                    ry="28"
+                    fill="#F8FAFC"
+                    stroke="#EC4899"
+                    strokeWidth="2.5"
+                  />
                   <Circle cx="70" cy="78" r="16" fill="#FCE7F3" opacity="0.8" />
                 </G>
               )}
 
               {stage === "Grade III" && (
                 <G>
-                  <Ellipse cx="70" cy="80" rx="34" ry="32" fill="#F8FAFC" stroke="#EF4444" strokeWidth="2.5" />
-                  <Path d="M 32,48 Q 70,45 108,48" stroke="#334155" strokeWidth="4" />
+                  <Ellipse
+                    cx="70"
+                    cy="80"
+                    rx="34"
+                    ry="32"
+                    fill="#F8FAFC"
+                    stroke="#EF4444"
+                    strokeWidth="2.5"
+                  />
+                  <Path
+                    d="M 32,48 Q 70,45 108,48"
+                    stroke="#334155"
+                    strokeWidth="4"
+                  />
                 </G>
               )}
 
               {stage === "Advanced Diffuse" && (
                 <G>
-                  <Ellipse cx="70" cy="78" rx="42" ry="42" fill="#F8FAFC" stroke="#EF4444" strokeWidth="2" strokeDasharray="4,4" />
-                  <Path d="M 26,52 Q 70,50 114,52" stroke="#64748B" strokeWidth="2.5" />
+                  <Ellipse
+                    cx="70"
+                    cy="78"
+                    rx="42"
+                    ry="42"
+                    fill="#F8FAFC"
+                    stroke="#EF4444"
+                    strokeWidth="2"
+                    strokeDasharray="4,4"
+                  />
+                  <Path
+                    d="M 26,52 Q 70,50 114,52"
+                    stroke="#64748B"
+                    strokeWidth="2.5"
+                  />
                 </G>
               )}
             </G>
           )}
         </Svg>
         <Text style={styles.scalpDiagramCaption}>
-          {isNorwood ? "Male Pattern • Vertex View" : "Female Pattern • Mid-Part"}
+          {isNorwood
+            ? "Male Pattern\nVertex View"
+            : "Female Pattern\nVertex View"}
         </Text>
       </View>
     );
@@ -293,27 +452,31 @@ export function NorwoodLudwigAssessmentCard({
   return (
     <View style={styles.cardContainer}>
       {/* Card Header */}
-      <View style={styles.headerRow}>
-        <View style={styles.headerLeft}>
+      <View style={styles.headerContainer}>
+        {/* Heading in one single line */}
+        <View style={styles.headerTopRow}>
           <View style={styles.headerIconBadge}>
             <Ionicons name="git-network-outline" size={18} color="#EC4899" />
           </View>
-          <View>
-            <Text style={styles.cardTitle}>Hair Loss Stage Assessment</Text>
-            <Text style={styles.cardSubtitle}>
-              Norwood & Ludwig scale visual classification
-            </Text>
-          </View>
+          <Text style={styles.cardTitle} numberOfLines={1}>
+            Hair Loss Stage Assessment
+          </Text>
         </View>
 
-        <TouchableOpacity
-          style={styles.saveAssessmentBtn}
-          onPress={() => setIsUpdateModalVisible(true)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="checkmark-circle" size={16} color="#FFFFFF" />
-          <Text style={styles.saveAssessmentText}>Track Stage</Text>
-        </TouchableOpacity>
+        {/* Subheading and Track Stage pill */}
+        <View style={styles.headerSubRow}>
+          <Text style={styles.cardSubtitle}>
+            Norwood & Ludwig scale visual classification
+          </Text>
+          <TouchableOpacity
+            style={styles.saveAssessmentBtn}
+            onPress={() => setIsUpdateModalVisible(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="checkmark-circle" size={13} color="#FFFFFF" />
+            <Text style={styles.saveAssessmentText}>Track Stage</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Pattern Switcher (Norwood vs Ludwig) */}
@@ -326,8 +489,19 @@ export function NorwoodLudwigAssessmentCard({
           onPress={() => handlePatternChange("norwood")}
           activeOpacity={0.8}
         >
-          <Text style={styles.patternIcon}>👨</Text>
-          <View>
+          <View style={styles.patternTabHeader}>
+            <View
+              style={[
+                styles.patternIconWrap,
+                activePattern === "norwood" && styles.patternIconWrapActive,
+              ]}
+            >
+              <Ionicons
+                name="man"
+                size={16}
+                color={activePattern === "norwood" ? "#EC4899" : "#64748B"}
+              />
+            </View>
             <Text
               style={[
                 styles.patternTabText,
@@ -336,8 +510,15 @@ export function NorwoodLudwigAssessmentCard({
             >
               Norwood Scale
             </Text>
-            <Text style={styles.patternSubText}>Male Pattern Alopecia</Text>
           </View>
+          <Text
+            style={[
+              styles.patternSubText,
+              activePattern === "norwood" && styles.patternSubTextActive,
+            ]}
+          >
+            Male Pattern Alopecia
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -348,8 +529,19 @@ export function NorwoodLudwigAssessmentCard({
           onPress={() => handlePatternChange("ludwig")}
           activeOpacity={0.8}
         >
-          <Text style={styles.patternIcon}>👩</Text>
-          <View>
+          <View style={styles.patternTabHeader}>
+            <View
+              style={[
+                styles.patternIconWrap,
+                activePattern === "ludwig" && styles.patternIconWrapActive,
+              ]}
+            >
+              <Ionicons
+                name="woman"
+                size={16}
+                color={activePattern === "ludwig" ? "#EC4899" : "#64748B"}
+              />
+            </View>
             <Text
               style={[
                 styles.patternTabText,
@@ -358,8 +550,15 @@ export function NorwoodLudwigAssessmentCard({
             >
               Ludwig Scale
             </Text>
-            <Text style={styles.patternSubText}>Female / Diffuse Pattern</Text>
           </View>
+          <Text
+            style={[
+              styles.patternSubText,
+              activePattern === "ludwig" && styles.patternSubTextActive,
+            ]}
+          >
+            Female / Diffuse Pattern
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -403,7 +602,6 @@ export function NorwoodLudwigAssessmentCard({
         {/* Right: Stage Meta & Clinical Insights */}
         <View style={styles.stageMetaContent}>
           <View style={styles.stageHeadlineRow}>
-            <Text style={styles.stageTitleText}>{meta.shortLabel}</Text>
             <View
               style={[
                 styles.severityBadge,
@@ -429,7 +627,11 @@ export function NorwoodLudwigAssessmentCard({
           </View>
 
           <View style={styles.diagnosticBullet}>
-            <Ionicons name="radio-button-on-outline" size={13} color="#F43F5E" />
+            <Ionicons
+              name="radio-button-on-outline"
+              size={13}
+              color="#F43F5E"
+            />
             <Text style={styles.diagnosticText} numberOfLines={2}>
               {meta.crownDescription}
             </Text>
@@ -440,23 +642,12 @@ export function NorwoodLudwigAssessmentCard({
       {/* Stabilization Status & Clinical Risk Tracker Strip */}
       <View style={styles.stabilizationStrip}>
         <View style={styles.stabilizationMetric}>
-          <Text style={styles.metricLabel}>Stabilization Status</Text>
-          <View style={styles.statusPill}>
-            <Ionicons name="shield-checkmark" size={12} color="#10B981" />
-            <Text style={styles.statusPillText}>
-              {assessment.stabilizationStatus}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.dividerVertical} />
-
-        <View style={styles.stabilizationMetric}>
           <Text style={styles.metricLabel}>DHT Sensitivity</Text>
           <Text
             style={[
               styles.dhtRiskText,
-              meta.dhtSensitivity === "High" || meta.dhtSensitivity === "Very High"
+              meta.dhtSensitivity === "High" ||
+              meta.dhtSensitivity === "Very High"
                 ? { color: "#EF4444" }
                 : { color: "#F59E0B" },
             ]}
@@ -465,12 +656,7 @@ export function NorwoodLudwigAssessmentCard({
           </Text>
         </View>
 
-        <View style={styles.dividerVertical} />
 
-        <View style={styles.stabilizationMetric}>
-          <Text style={styles.metricLabel}>FUE Candidacy</Text>
-          <Text style={styles.candidacyText}>{meta.surgicalCandidacy}</Text>
-        </View>
       </View>
 
       {/* Recommended Targeted Treatments for This Stage */}
@@ -516,10 +702,14 @@ export function NorwoodLudwigAssessmentCard({
             </View>
 
             <Text style={styles.modalSectionLabel}>
-              Selected Stage: <Text style={{ color: "#EC4899" }}>{selectedStage}</Text> ({meta.severity})
+              Selected Stage:{" "}
+              <Text style={{ color: "#EC4899" }}>{selectedStage}</Text> (
+              {meta.severity})
             </Text>
 
-            <Text style={styles.modalSectionLabel}>Current Stabilization Trend:</Text>
+            <Text style={styles.modalSectionLabel}>
+              Current Stabilization Trend:
+            </Text>
             <View style={styles.modalStatusList}>
               {stabilizationOptions.map((opt) => {
                 const isSelected = tempStatus === opt;
@@ -594,17 +784,14 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 3,
   },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  headerContainer: {
     marginBottom: 14,
   },
-  headerLeft: {
+  headerTopRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    flex: 1,
+    marginBottom: 6,
   },
   headerIconBadge: {
     width: 36,
@@ -620,38 +807,44 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     color: "#0F172A",
+    flex: 1,
+  },
+  headerSubRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
   },
   cardSubtitle: {
     fontSize: 11.5,
     color: "#64748B",
-    marginTop: 1,
+    flex: 1,
+    lineHeight: 16,
   },
   saveAssessmentBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
     backgroundColor: "#EC4899",
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 12,
+    paddingVertical: 5,
+    paddingHorizontal: 11,
+    borderRadius: 14,
+    flexShrink: 0,
   },
   saveAssessmentText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: "700",
     color: "#FFFFFF",
   },
   patternSwitchRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 8,
     marginBottom: 14,
   },
   patternTab: {
     flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
     borderRadius: 14,
     backgroundColor: "#F8FAFC",
     borderWidth: 1.5,
@@ -661,21 +854,42 @@ const styles = StyleSheet.create({
     backgroundColor: "#FDF2F8",
     borderColor: "#EC4899",
   },
-  patternIcon: {
-    fontSize: 18,
+  patternTabHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
+  },
+  patternIconWrap: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  patternIconWrapActive: {
+    backgroundColor: "#FCE7F3",
   },
   patternTabText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
-    color: "#475569",
+    color: "#334155",
+    flexShrink: 1,
   },
   patternTabTextActive: {
     color: "#EC4899",
     fontWeight: "800",
   },
   patternSubText: {
-    fontSize: 9.5,
-    color: "#94A3B8",
+    fontSize: 10,
+    color: "#64748B",
+    lineHeight: 14,
+  },
+  patternSubTextActive: {
+    color: "#BE185D",
+    fontWeight: "500",
   },
   stageCarouselContent: {
     flexDirection: "row",
@@ -722,12 +936,19 @@ const styles = StyleSheet.create({
   scalpSvgWrapper: {
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 6,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
   },
   scalpDiagramCaption: {
-    fontSize: 9.5,
+    fontSize: 9,
     fontWeight: "700",
-    color: "#94A3B8",
+    color: "#64748B",
     marginTop: 4,
+    textAlign: "center",
+    lineHeight: 12,
   },
   stageMetaContent: {
     flex: 1,
@@ -958,4 +1179,3 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
   },
 });
-

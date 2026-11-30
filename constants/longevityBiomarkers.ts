@@ -277,28 +277,3 @@ export function calculateLevinePhenoAge(
     riskCategory,
   };
 }
-
-// Preset demo values for immediate preview & testing
-export const DEMO_HEALTHY_BIOMARKERS: Record<string, number> = {
-  albumin: 4.6,
-  creatinine: 0.85,
-  glucose: 84,
-  crp: 0.42,
-  lymphocyte_pct: 35.0,
-  mcv: 88.0,
-  rdw: 12.0,
-  alp: 62,
-  wbc: 5.2,
-};
-
-export const DEMO_ELEVATED_BIOMARKERS: Record<string, number> = {
-  albumin: 3.6,
-  creatinine: 1.25,
-  glucose: 108,
-  crp: 2.8,
-  lymphocyte_pct: 21.0,
-  mcv: 96.5,
-  rdw: 14.8,
-  alp: 115,
-  wbc: 8.9,
-};

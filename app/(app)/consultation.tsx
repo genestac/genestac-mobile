@@ -18,6 +18,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { trackViewDoctorConsultation, trackBookConsultation } from '@/lib/metaPixel';
 import { SafeLinearGradient as LinearGradient } from '@/components/ui/SafeLinearGradient';
+import {
+  getRecommendedProtocolForProgram,
+  getChecklistForLaser,
+  upsertPatientSkinPlan,
+} from '@/lib/skinLaser';
+import {
+  getRecommendedHairProtocol,
+  getDailyProtocolForHairType,
+  getChecklistForHair,
+  upsertPatientHairPlan,
+} from '@/lib/hairTreatment';
+import {
+  isPainRegenerationCategory,
+  fetchClinicalPainProtocolIdByName,
+  recordPainConsultationQuerySupabase,
+} from '@/lib/painMap';
 
 // Quick common health concerns for quick selection
 const COMMON_CONCERNS = [
@@ -41,7 +57,12 @@ const TIME_SLOTS = [
 ];
 
 export default function BookConsultationScreen() {
-  const params = useLocalSearchParams<{ plan?: string; category?: string; concern?: string }>();
+  const params = useLocalSearchParams<{
+    plan?: string;
+    category?: string;
+    concern?: string;
+    painContext?: string;
+  }>();
   const [issue, setIssue] = useState('');
   const [additionalNotes, setAdditionalNotes] = useState('');
   const [selectedSlot, setSelectedSlot] = useState(TIME_SLOTS[0]);
@@ -294,6 +315,110 @@ export default function BookConsultationScreen() {
         }
         Alert.alert('Booking Error', errorMsg);
         return;
+      }
+
+      // Sync patient_skin_plan only when booking is skin/laser related
+      const isSkinLaser = Boolean(
+        params.category && params.category.toLowerCase().includes('skin')
+      );
+      if (isSkinLaser && activeUserId) {
+        try {
+          const programName = params.plan || params.category || 'Skin Laser Treatment';
+          const recommendedProtocol = getRecommendedProtocolForProgram(programName);
+
+          await upsertPatientSkinPlan({
+            user_id: activeUserId,
+            appointment_id: data?.id || null,
+            program_name: programName,
+            status: 'pending',
+            assigned_protocol: recommendedProtocol,
+            current_day: 1,
+            comfort_level: 3,
+            checklists: getChecklistForLaser(recommendedProtocol),
+          });
+        } catch (planErr) {
+          console.warn('Could not record patient_skin_plan from consultation booking:', planErr);
+        }
+      }
+
+      // Sync patient_hair_plan when booking is hair-treatment related
+      const isHairTreatment = Boolean(
+        params.category && params.category.toLowerCase().includes('hair')
+      );
+      if (isHairTreatment && activeUserId) {
+        try {
+          const programName = params.plan || params.category || 'Medical Hair Restoration';
+          const recommendedProtocol = getRecommendedHairProtocol(programName);
+
+          await upsertPatientHairPlan({
+            user_id: activeUserId,
+            appointment_id: data?.id || null,
+            program_name: programName,
+            status: 'pending',
+            assigned_protocol: recommendedProtocol,
+            current_day: 1,
+            daily_protocol: getDailyProtocolForHairType(recommendedProtocol),
+            checklists: getChecklistForHair(recommendedProtocol),
+          });
+        } catch (hairErr) {
+          console.warn('Could not record patient_hair_plan from consultation booking:', hairErr);
+        }
+      }
+
+      // Sync patient_pain_profiles when booking originates from Pain & Regeneration
+      let isPainRegeneration = isPainRegenerationCategory(params.category);
+      if (!isPainRegeneration && !params.category && params.plan) {
+        const matchedPainProtocolId = await fetchClinicalPainProtocolIdByName(params.plan);
+        isPainRegeneration = Boolean(matchedPainProtocolId);
+      }
+
+      if (isPainRegeneration && activeUserId) {
+        try {
+          let parsedPainContext: Record<string, any> = {};
+          if (params.painContext) {
+            try {
+              parsedPainContext = JSON.parse(params.painContext);
+            } catch {
+              parsedPainContext = {};
+            }
+          }
+
+          await recordPainConsultationQuerySupabase({
+            userId: activeUserId,
+            appointmentId: data?.id || null,
+            category: params.category || 'Pain & Regenerative',
+            selectedPlan: params.plan || null,
+            queryText: trimmedIssue,
+            preferredMode: consultationMode,
+            preferredSlot: selectedSlot,
+            bodyRegions: Array.isArray(parsedPainContext.regions) ? parsedPainContext.regions : [],
+            bodyRegionLabels: Array.isArray(parsedPainContext.labels) ? parsedPainContext.labels : [],
+            painScore:
+              typeof parsedPainContext.painScore === 'number'
+                ? parsedPainContext.painScore
+                : null,
+            painTypes: Array.isArray(parsedPainContext.painTypes) ? parsedPainContext.painTypes : [],
+            duration: parsedPainContext.duration || null,
+            aggravatingFactors: Array.isArray(parsedPainContext.aggravatingFactors)
+              ? parsedPainContext.aggravatingFactors
+              : [],
+            aiSummary: parsedPainContext.aiSummary || null,
+            aiRiskLevel: parsedPainContext.aiRiskLevel || null,
+            aiRecommendations: Array.isArray(parsedPainContext.aiRecommendations)
+              ? parsedPainContext.aiRecommendations
+              : [],
+            aiAlerts: Array.isArray(parsedPainContext.aiAlerts) ? parsedPainContext.aiAlerts : [],
+            metadata: {
+              additional_notes: additionalNotes.trim() || null,
+              patient_name: patientName.trim() || null,
+              phone: patientPhone.trim() || null,
+              email: patientEmail.trim() || null,
+              booked_from: 'mobile_app',
+            },
+          });
+        } catch (painErr) {
+          console.warn('Could not record patient_pain_profiles from consultation booking:', painErr);
+        }
       }
 
       // Track Meta Pixel event

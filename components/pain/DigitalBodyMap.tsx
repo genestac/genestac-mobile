@@ -123,7 +123,7 @@ export const DigitalBodyMap: React.FC<DigitalBodyMapProps> = ({
   onSelectRegion,
   onToggleRegion,
   onClearRegions,
-  painScore = 8,
+  painScore = 0,
 }) => {
   const [activeView, setActiveView] = useState<'front' | 'back'>('front');
   const [gender, setGender]         = useState<BodyGender>('male');
@@ -133,7 +133,7 @@ export const DigitalBodyMap: React.FC<DigitalBodyMapProps> = ({
       ? selectedRegions
       : selectedRegion
       ? [selectedRegion]
-      : ['left_knee'];
+      : [];
 
   const isRegionSelected = (id: BodyRegionId) => activeRegionList.includes(id);
 

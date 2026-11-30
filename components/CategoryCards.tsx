@@ -17,18 +17,29 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { supabase } from "@/lib/supabase";
-import {
-  LONGEVITY_SECTIONS,
-  LongevityPlanSection,
-  LongevityPlanItem,
-} from "@/constants/longevityPlans";
+import { LongevityPlanSection } from "@/constants/longevityPlans";
 import { trackBookConsultation } from "@/lib/metaPixel";
+import {
+  getRecommendedProtocolForProgram,
+  getChecklistForLaser,
+  upsertPatientSkinPlan,
+} from "@/lib/skinLaser";
+import {
+  getRecommendedHairProtocol,
+  getDailyProtocolForHairType,
+  getChecklistForHair,
+  upsertPatientHairPlan,
+} from "@/lib/hairTreatment";
+import {
+  isPainRegenerationCategory,
+  recordPainConsultationQuerySupabase,
+} from "@/lib/painMap";
 
 interface CategoryCardsProps {
   categoryTitle: string;
   categoryTagline?: string;
   consultationSubtitle: string;
-  productsSubtitle: string;
+  productsSubtitle?: string;
   treatmentPlanSubtitle?: string;
   accentColor: string;
   consultationIcon?: keyof typeof Ionicons.glyphMap;
@@ -39,102 +50,20 @@ interface CategoryCardsProps {
   scrollEnabled?: boolean;
 }
 
-const DEFAULT_TREATMENT_PLANS: Record<string, string[]> = {
-  longevity: [
-    "Longevity Physician Consultation – Initial",
-    "Comprehensive Preventive Blood Panel",
-    "Advanced Epigenetic Biological Age Test",
-    "Longevity Essential Annual Membership",
-    "Longevity Advanced Annual Membership",
-    "Longevity Precision Annual Membership",
-    "Longevity Concierge Annual Membership",
-  ],
-  pain: [
-    "Knee and joint pain",
-    "Back and neck pain",
-    "Sports injuries",
-    "Arthritis",
-    "Physiotherapy",
-    "PRP and approved regenerative procedures",
-    "Post-surgical rehabilitation",
-  ],
-  hair: [
-    "Hair-loss assessment",
-    "AI scalp analysis",
-    "Medical hair restoration",
-    "Hair PRP",
-    "Transplant consultation",
-    "Nutrition and hormonal evaluation",
-  ],
-  heart: [
-    "Blood pressure",
-    "Cholesterol",
-    "Diabetes",
-    "ECG and cardiac testing",
-    "Continuous glucose monitoring",
-    "Cardiology consultation",
-    "Lifestyle-risk reduction",
-  ],
-  skin: [
-    "AI skin analysis",
-    "Acne and pigmentation",
-    "Anti-ageing and rejuvenation",
-    "Botox and fillers",
-    "Lasers and skin tightening",
-    "Scars and stretch marks",
-    "Post-weight-loss facial and body restoration",
-  ],
-};
-
-function getFallbackPlans(categoryTitle: string): string[] {
-  const lower = categoryTitle.toLowerCase();
-  if (lower.includes("longevity")) return DEFAULT_TREATMENT_PLANS.longevity;
-  if (lower.includes("pain")) return DEFAULT_TREATMENT_PLANS.pain;
-  if (lower.includes("hair")) return DEFAULT_TREATMENT_PLANS.hair;
-  if (lower.includes("heart") || lower.includes("diabetes")) return DEFAULT_TREATMENT_PLANS.heart;
-  if (lower.includes("skin")) return DEFAULT_TREATMENT_PLANS.skin;
-  return DEFAULT_TREATMENT_PLANS.longevity;
-}
-
 export const CategoryCards: React.FC<CategoryCardsProps> = ({
   categoryTitle,
-  categoryTagline,
   consultationSubtitle,
-  productsSubtitle,
-  treatmentPlanSubtitle = "Personalized clinician-designed care protocols, step-by-step guidance & therapy plans tailored for your health goals.",
   accentColor,
   consultationIcon = "calendar",
-  productsIcon = "cart",
-  treatmentIcon = "medical",
-  treatmentPlans,
-  structuredSections,
   scrollEnabled = true,
 }) => {
   const [showModal, setShowModal] = useState(false);
-  const [showTreatmentModal, setShowTreatmentModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [age, setAge] = useState("");
   const [email, setEmail] = useState("");
-
-  // Filter & tab states for treatment modal
-  const [activeTab, setActiveTab] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [selectedPlanTitle, setSelectedPlanTitle] = useState<string>("");
-
-  const isLongevityCategory = categoryTitle.toLowerCase().includes("longevity");
-  const activeStructuredSections =
-    structuredSections && structuredSections.length > 0
-      ? structuredSections
-      : isLongevityCategory
-      ? LONGEVITY_SECTIONS
-      : null;
-
-  const activeTreatmentPlans =
-    treatmentPlans && treatmentPlans.length > 0
-      ? treatmentPlans
-      : getFallbackPlans(categoryTitle);
+  const [selectedPlanTitle, setSelectedPlanTitle] = useState("");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -156,23 +85,6 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
     router.push({
       pathname: "/(app)/consultation",
       params: { category: categoryTitle },
-    } as any);
-  };
-
-  const handleBuyProducts = () => {
-    router.push("/(app)/dashboard/shop");
-  };
-
-  const handleTreatmentPlans = () => {
-    setShowTreatmentModal(true);
-  };
-
-  const handleSelectPlanForBooking = (planName: string) => {
-    setSelectedPlanTitle(planName);
-    setShowTreatmentModal(false);
-    router.push({
-      pathname: "/(app)/consultation",
-      params: { plan: planName, category: categoryTitle },
     } as any);
   };
 
@@ -266,10 +178,79 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
       setShowModal(false);
       setSelectedPlanTitle("");
 
+      // Record patient skin plan if Skin/Laser category
+      if (
+        categoryTitle.toLowerCase().includes("skin") &&
+        sessionData?.session?.user
+      ) {
+        try {
+          const planName = selectedPlanTitle || "Skin Laser Treatment";
+          const recommendedProtocol =
+            getRecommendedProtocolForProgram(planName);
+
+          await upsertPatientSkinPlan({
+            user_id: sessionData.session.user.id,
+            program_name: planName,
+            status: "pending",
+            assigned_protocol: recommendedProtocol,
+            current_day: 1,
+            comfort_level: 3,
+            checklists: getChecklistForLaser(recommendedProtocol),
+          });
+        } catch (_) {}
+      }
+
+      // Record patient hair plan if Hair category
+      if (
+        categoryTitle.toLowerCase().includes("hair") &&
+        sessionData?.session?.user
+      ) {
+        try {
+          const planName = selectedPlanTitle || "Medical Hair Restoration";
+          const recommendedProtocol = getRecommendedHairProtocol(planName);
+
+          await upsertPatientHairPlan({
+            user_id: sessionData.session.user.id,
+            program_name: planName,
+            status: "pending",
+            assigned_protocol: recommendedProtocol,
+            current_day: 1,
+            daily_protocol: getDailyProtocolForHairType(recommendedProtocol),
+            checklists: getChecklistForHair(recommendedProtocol),
+          });
+        } catch (_) {}
+      }
+
+      // Record pain-related query in patient_pain_profiles when Pain & Regeneration category
+      if (
+        isPainRegenerationCategory(categoryTitle) &&
+        sessionData?.session?.user
+      ) {
+        try {
+          await recordPainConsultationQuerySupabase({
+            userId: sessionData.session.user.id,
+            category: categoryTitle,
+            selectedPlan: selectedPlanTitle || null,
+            queryText: selectedPlanTitle
+              ? `Treatment plan inquiry: ${selectedPlanTitle}`
+              : "General Pain & Regeneration consultation inquiry",
+            metadata: {
+              patient_name: name.trim(),
+              phone: phone.trim(),
+              age: age.trim(),
+              email: email.trim(),
+              booked_from: "category_cards_modal",
+            },
+          });
+        } catch (_) {}
+      }
+
       // Meta Tracking: Book Consultation event
       trackBookConsultation({
         doctorId: doctorId || undefined,
-        doctorName: selectedPlanTitle ? `Genestac: ${selectedPlanTitle}` : `Genestac ${categoryTitle} Specialist`,
+        doctorName: selectedPlanTitle
+          ? `Genestac: ${selectedPlanTitle}`
+          : `Genestac ${categoryTitle} Specialist`,
         specialty: categoryTitle,
         fee: 0,
         appointmentDate: scheduledAt,
@@ -280,11 +261,14 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
         selectedPlanTitle
           ? `Your booking request for "${selectedPlanTitle}" has been submitted. Our longevity team will reach out shortly.`
           : "Your consultation request has been booked with pending status. Our team will contact you soon.",
-        [{ text: "OK" }]
+        [{ text: "OK" }],
       );
     } catch (err: any) {
       console.error("Unexpected error submitting consultation:", err);
-      Alert.alert("Booking Error", "An unexpected error occurred. Please try again.");
+      Alert.alert(
+        "Booking Error",
+        "An unexpected error occurred. Please try again.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -306,7 +290,9 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
       {/* Card 1: Book Your Consultation */}
       <View style={styles.card}>
         <View style={styles.cardHeaderRow}>
-          <View style={[styles.iconCircle, { backgroundColor: `${accentColor}15` }]}>
+          <View
+            style={[styles.iconCircle, { backgroundColor: `${accentColor}15` }]}
+          >
             <Ionicons name={consultationIcon} size={22} color={accentColor} />
           </View>
           <View style={styles.headerTextWrap}>
@@ -327,66 +313,6 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
         </TouchableOpacity>
       </View>
 
-      {/* Card 2: Buy Your Products / Medical Skincare */}
-      <View style={styles.card}>
-        <View style={styles.cardHeaderRow}>
-          <View style={[styles.iconCircle, { backgroundColor: "#05966915" }]}>
-            <Ionicons name={productsIcon} size={22} color="#059669" />
-          </View>
-          <View style={styles.headerTextWrap}>
-            <Text style={[styles.cardTag, { color: "#059669" }]}>
-              {categoryTitle.toLowerCase().includes("skin")
-                ? "CLINICAL SKINCARE & RECOVERY PACKS"
-                : "CURATED CARE KITS & PRODUCTS"}
-            </Text>
-            <Text style={styles.cardTitle}>
-              {categoryTitle.toLowerCase().includes("skin")
-                ? "Medical Skincare & Products"
-                : "Buy Your Products"}
-            </Text>
-          </View>
-        </View>
-
-        <Text style={styles.cardSubtitle}>{productsSubtitle}</Text>
-
-        <TouchableOpacity
-          style={[styles.primaryBtn, { backgroundColor: "#059669" }]}
-          onPress={handleBuyProducts}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.primaryBtnText}>
-            {categoryTitle.toLowerCase().includes("skin")
-              ? "Browse Medical Skincare"
-              : "Buy Products"}
-          </Text>
-          <Ionicons name="bag-handle" size={15} color="#FFFFFF" />
-        </TouchableOpacity>
-      </View>
-
-      {/* Card 3: Treatment Plans */}
-      <View style={styles.card}>
-        <View style={styles.cardHeaderRow}>
-          <View style={[styles.iconCircle, { backgroundColor: "#7C3AED15" }]}>
-            <Ionicons name={treatmentIcon} size={22} color="#7C3AED" />
-          </View>
-          <View style={styles.headerTextWrap}>
-            <Text style={[styles.cardTag, { color: "#7C3AED" }]}>CLINICIAN DESIGNED PROTOCOLS</Text>
-            <Text style={styles.cardTitle}>Treatment Plans</Text>
-          </View>
-        </View>
-
-        <Text style={styles.cardSubtitle}>{treatmentPlanSubtitle}</Text>
-
-        <TouchableOpacity
-          style={[styles.primaryBtn, { backgroundColor: "#7C3AED" }]}
-          onPress={handleTreatmentPlans}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.primaryBtnText}>View Treatment Plans</Text>
-          <Ionicons name="document-text" size={15} color="#FFFFFF" />
-        </TouchableOpacity>
-      </View>
-
       {/* Popup Consultation Modal Form */}
       <Modal
         visible={showModal}
@@ -404,7 +330,12 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
                 {/* Header */}
                 <View style={styles.modalHeaderRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.modalCategoryBadge, { color: accentColor }]}>
+                    <Text
+                      style={[
+                        styles.modalCategoryBadge,
+                        { color: accentColor },
+                      ]}
+                    >
                       {categoryTitle.toUpperCase()}
                     </Text>
                     <Text style={styles.modalTitle}>Book Consultation</Text>
@@ -419,10 +350,22 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
                 </View>
 
                 {selectedPlanTitle ? (
-                  <View style={[styles.selectedPlanBanner, { borderColor: `${accentColor}40` }]}>
+                  <View
+                    style={[
+                      styles.selectedPlanBanner,
+                      { borderColor: `${accentColor}40` },
+                    ]}
+                  >
                     <View style={styles.selectedPlanBannerLeft}>
-                      <Ionicons name="ribbon-outline" size={16} color={accentColor} />
-                      <Text style={styles.selectedPlanBannerText} numberOfLines={1}>
+                      <Ionicons
+                        name="ribbon-outline"
+                        size={16}
+                        color={accentColor}
+                      />
+                      <Text
+                        style={styles.selectedPlanBannerText}
+                        numberOfLines={1}
+                      >
                         Selected Plan: {selectedPlanTitle}
                       </Text>
                     </View>
@@ -433,7 +376,8 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
                 ) : null}
 
                 <Text style={styles.modalSubtitle}>
-                  Fill in your details below to schedule your consultation with our specialist team.
+                  Fill in your details below to schedule your consultation with
+                  our specialist team.
                 </Text>
 
                 {/* Form Fields */}
@@ -497,7 +441,13 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={[styles.submitBtn, { backgroundColor: accentColor, opacity: isSubmitting ? 0.7 : 1 }]}
+                    style={[
+                      styles.submitBtn,
+                      {
+                        backgroundColor: accentColor,
+                        opacity: isSubmitting ? 0.7 : 1,
+                      },
+                    ]}
                     onPress={handleSubmitConsultation}
                     activeOpacity={0.85}
                     disabled={isSubmitting}
@@ -507,7 +457,11 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
                     ) : (
                       <>
                         <Text style={styles.submitBtnText}>Submit Request</Text>
-                        <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={18}
+                          color="#FFFFFF"
+                        />
                       </>
                     )}
                   </TouchableOpacity>
@@ -516,240 +470,6 @@ export const CategoryCards: React.FC<CategoryCardsProps> = ({
             </KeyboardAvoidingView>
           </View>
         </TouchableWithoutFeedback>
-      </Modal>
-
-      {/* Treatment Plans Popup Modal */}
-      <Modal
-        visible={showTreatmentModal}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setShowTreatmentModal(false)}
-      >
-        <View style={styles.treatmentModalOverlay}>
-          <View style={styles.treatmentModalCard}>
-            {/* Header */}
-            <View style={styles.treatmentModalHeader}>
-              <View style={styles.treatmentModalTitleRow}>
-                <View style={[styles.treatmentIconBadge, { backgroundColor: `${accentColor}15` }]}>
-                  <Ionicons name={treatmentIcon} size={20} color={accentColor} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.modalCategoryBadge, { color: accentColor }]}>
-                    {categoryTitle.toUpperCase()}
-                  </Text>
-                  <Text style={styles.treatmentModalTitle}>Treatment Plans & Pricing</Text>
-                </View>
-              </View>
-              <TouchableOpacity
-                onPress={() => setShowTreatmentModal(false)}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Ionicons name="close" size={22} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            {/* Filter Tabs & Search Bar if Structured Sections exist */}
-            {activeStructuredSections ? (
-              <View style={styles.structuredHeaderContainer}>
-                {/* Search Input */}
-                <View style={styles.searchBarRow}>
-                  <Ionicons name="search" size={16} color="#64748B" style={{ marginLeft: 10 }} />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search services, blood panels, packages..."
-                    placeholderTextColor="#94A3B8"
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                  />
-                  {searchQuery ? (
-                    <TouchableOpacity onPress={() => setSearchQuery("")} style={{ marginRight: 8 }}>
-                      <Ionicons name="close-circle" size={16} color="#94A3B8" />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-
-                {/* Category Tab Pills */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.tabPillsContainer}
-                >
-                  <TouchableOpacity
-                    style={[
-                      styles.tabPill,
-                      activeTab === "all" && { backgroundColor: accentColor, borderColor: accentColor },
-                    ]}
-                    onPress={() => setActiveTab("all")}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.tabPillText,
-                        activeTab === "all" && { color: "#FFFFFF", fontWeight: "700" },
-                      ]}
-                    >
-                      All (37)
-                    </Text>
-                  </TouchableOpacity>
-
-                  {activeStructuredSections.map((sec) => {
-                    const count = sec.items.length;
-                    const isActive = activeTab === sec.id;
-                    return (
-                      <TouchableOpacity
-                        key={sec.id}
-                        style={[
-                          styles.tabPill,
-                          isActive && { backgroundColor: accentColor, borderColor: accentColor },
-                        ]}
-                        onPress={() => setActiveTab(sec.id)}
-                        activeOpacity={0.8}
-                      >
-                        <Text
-                          style={[
-                            styles.tabPillText,
-                            isActive && { color: "#FFFFFF", fontWeight: "700" },
-                          ]}
-                        >
-                          {sec.title.split(" ")[0]} ({count})
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            ) : (
-              <Text style={styles.treatmentModalSubtitle}>
-                Clinician-designed treatment plans & specialized care protocols available for {categoryTitle}:
-              </Text>
-            )}
-
-            {/* Scrollable Treatment Content */}
-            <ScrollView
-              style={styles.treatmentListScroll}
-              contentContainerStyle={styles.treatmentListContent}
-              showsVerticalScrollIndicator={true}
-            >
-              {activeStructuredSections ? (
-                // Structured View
-                activeStructuredSections.map((section) => {
-                  // Tab filter check
-                  if (activeTab !== "all" && activeTab !== section.id) return null;
-
-                  // Search query filter check
-                  const matchingItems = section.items.filter((item) => {
-                    if (!searchQuery.trim()) return true;
-                    const q = searchQuery.toLowerCase();
-                    return (
-                      item.name.toLowerCase().includes(q) ||
-                      item.details.toLowerCase().includes(q) ||
-                      item.price.toLowerCase().includes(q) ||
-                      (item.frequency && item.frequency.toLowerCase().includes(q)) ||
-                      (item.badge && item.badge.toLowerCase().includes(q))
-                    );
-                  });
-
-                  if (matchingItems.length === 0) return null;
-
-                  return (
-                    <View key={section.id} style={styles.sectionGroup}>
-                      {/* Section Title Header */}
-                      <View style={styles.sectionTitleRow}>
-                        <View style={[styles.sectionIconDot, { backgroundColor: accentColor }]} />
-                        <Text style={styles.sectionTitleText}>{section.title}</Text>
-                        <View style={styles.sectionBadge}>
-                          <Text style={[styles.sectionBadgeText, { color: accentColor }]}>
-                            {matchingItems.length} items
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={styles.sectionSubtitleText}>{section.subtitle}</Text>
-
-                      {/* Section Item Cards */}
-                      {matchingItems.map((item) => (
-                        <View key={item.id} style={styles.structuredCardItem}>
-                          {/* Item Header */}
-                          <View style={styles.itemHeaderRow}>
-                            <Text style={styles.itemNameText}>{item.name}</Text>
-                            <View style={[styles.priceTagBadge, { backgroundColor: accentColor }]}>
-                              <Ionicons name="pricetag" size={11} color="#FFFFFF" style={{ marginRight: 4 }} />
-                              <Text style={styles.priceTagText}>{item.price}</Text>
-                            </View>
-                          </View>
-
-                          {/* Meta Tags Row */}
-                          {(item.frequency || item.badge || item.note) && (
-                            <View style={styles.metaTagsRow}>
-                              {item.frequency ? (
-                                <View style={styles.freqTag}>
-                                  <Ionicons name="time-outline" size={11} color="#475569" />
-                                  <Text style={styles.freqTagText}>{item.frequency}</Text>
-                                </View>
-                              ) : null}
-                              {item.badge ? (
-                                <View style={[styles.badgeTag, { backgroundColor: `${accentColor}15` }]}>
-                                  <Text style={[styles.badgeTagText, { color: accentColor }]}>
-                                    {item.badge}
-                                  </Text>
-                                </View>
-                              ) : null}
-                              {item.note ? (
-                                <View style={styles.noteTag}>
-                                  <Text style={styles.noteTagText}>{item.note}</Text>
-                                </View>
-                              ) : null}
-                            </View>
-                          )}
-
-                          {/* Details Text */}
-                          <View style={styles.itemDetailsBox}>
-                            <Text style={styles.itemDetailsText}>{item.details}</Text>
-                          </View>
-
-                          {/* Select / Book Action */}
-                          <TouchableOpacity
-                            style={styles.bookThisPlanBtn}
-                            onPress={() => handleSelectPlanForBooking(item.name)}
-                            activeOpacity={0.8}
-                          >
-                            <Ionicons name="calendar-outline" size={14} color={accentColor} />
-                            <Text style={[styles.bookThisPlanText, { color: accentColor }]}>
-                              Book This Plan
-                            </Text>
-                            <Ionicons name="chevron-forward" size={14} color={accentColor} />
-                          </TouchableOpacity>
-                        </View>
-                      ))}
-                    </View>
-                  );
-                })
-              ) : (
-                // Simple Fallback View
-                activeTreatmentPlans.map((plan, index) => (
-                  <View key={index} style={styles.treatmentPlanItem}>
-                    <View style={[styles.planNumberBadge, { backgroundColor: `${accentColor}15` }]}>
-                      <Text style={[styles.planNumberText, { color: accentColor }]}>{index + 1}</Text>
-                    </View>
-                    <Text style={styles.treatmentPlanText}>{plan}</Text>
-                    <Ionicons name="checkmark-circle" size={18} color={accentColor} />
-                  </View>
-                ))
-              )}
-            </ScrollView>
-
-            {/* Footer Action Buttons */}
-            <View style={styles.treatmentModalFooter}>
-              <TouchableOpacity
-                style={[styles.closeActionBtn, { backgroundColor: accentColor }]}
-                onPress={() => setShowTreatmentModal(false)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.closeActionBtnText}>Close</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
       </Modal>
     </Container>
   );

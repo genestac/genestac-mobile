@@ -136,28 +136,34 @@ export function HairSheddingDensityLogCard({
 
   return (
     <View style={styles.cardContainer}>
-      {/* Header Row */}
-      <View style={styles.headerRow}>
-        <View style={styles.headerLeft}>
+      {/* Header Container */}
+      <View style={styles.headerContainer}>
+        {/* Heading in one single line */}
+        <View style={styles.headerTopRow}>
           <View style={styles.headerIconBadge}>
             <Ionicons name="analytics-outline" size={18} color="#EC4899" />
           </View>
-          <View>
-            <Text style={styles.cardTitle}>Hair Shedding & Density Log</Text>
-            <Text style={styles.cardSubtitle}>
-              Weekly self-assessment tracking hair fall reduction
-            </Text>
-          </View>
+          <Text style={styles.cardTitle} numberOfLines={1}>
+            Hair Shedding & Density Log
+          </Text>
         </View>
 
-        <TouchableOpacity
-          style={styles.logNewBtn}
-          onPress={() => setIsLogModalVisible(true)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add" size={16} color="#FFFFFF" />
-          <Text style={styles.logNewBtnText}>Log Week</Text>
-        </TouchableOpacity>
+        {/* Subheading */}
+        <Text style={styles.cardSubtitle}>
+          Weekly self-assessment tracking hair fall reduction
+        </Text>
+
+        {/* Log Week Button */}
+        <View style={styles.headerActionRow}>
+          <TouchableOpacity
+            style={styles.logNewBtn}
+            onPress={() => setIsLogModalVisible(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="add" size={15} color="#FFFFFF" />
+            <Text style={styles.logNewBtnText}>Log Week</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Latest Shedding Level Card */}
@@ -454,17 +460,14 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 3,
   },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  headerContainer: {
     marginBottom: 14,
   },
-  headerLeft: {
+  headerTopRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    flex: 1,
+    marginBottom: 6,
   },
   headerIconBadge: {
     width: 36,
@@ -480,20 +483,27 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     color: "#0F172A",
+    flex: 1,
   },
   cardSubtitle: {
     fontSize: 11.5,
     color: "#64748B",
-    marginTop: 1,
+    lineHeight: 16,
+    marginBottom: 10,
+  },
+  headerActionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
   },
   logNewBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
     backgroundColor: "#EC4899",
-    paddingVertical: 7,
+    paddingVertical: 6,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: 14,
   },
   logNewBtnText: {
     fontSize: 12,

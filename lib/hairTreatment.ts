@@ -5,11 +5,76 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { supabase } from "@/lib/supabase";
 
-export const STORAGE_KEY_HAIR_TREATMENT = "@genestac_hair_treatment_v4";
+export const STORAGE_KEY_HAIR_TREATMENT = "@genestac_hair_treatment_v5";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA TYPES & INTERFACES
 // ─────────────────────────────────────────────────────────────────────────────
+
+export type PatientHairPlanStatus =
+  | "pending"
+  | "approved"
+  | "completed"
+  | "rejected";
+
+export interface HairProtocolMeta {
+  type: string;
+  category: string;
+  downtime: string;
+  indication: string;
+  primaryFocus: string;
+  themeColor: string;
+  bgTint: string;
+  badgeColor: string;
+  defaultNote: string;
+}
+
+export interface HairGrowthPhase {
+  month: number;
+  phase: string;
+  headline: string;
+  expectedSymptoms: string[];
+  careInstructions: string[];
+}
+
+export interface HairChecklistItem {
+  id: string;
+  type: "do" | "dont";
+  title: string;
+  desc: string;
+  category: string;
+  completed: boolean;
+}
+
+export interface ClinicalHairProtocolRecord {
+  id: string;
+  meta: HairProtocolMeta;
+  dailyProtocol: DailyProtocolItem[];
+  growthTimeline: HairGrowthPhase[];
+  checklists: HairChecklistItem[];
+}
+
+export interface PatientHairPlan {
+  id?: string;
+  user_id: string;
+  appointment_id?: string | null;
+  program_name: string;
+  status: PatientHairPlanStatus;
+  assigned_protocol?: string | null;
+  norwood_ludwig_stage?: string | null;
+  hair_loss_pattern?: string | null;
+  doctor_notes?: string | null;
+  doctor_name?: string | null;
+  approved_by_doctor_id?: string | null;
+  approved_at?: string | null;
+  treatment_start_date?: string | null;
+  current_day: number;
+  daily_protocol: DailyProtocolItem[];
+  checklists: HairChecklistItem[];
+  expiry?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
 
 export type HairPhotoAngle = "crown" | "hairline" | "temples";
 
@@ -350,57 +415,8 @@ export const LUDWIG_STAGES_META: Record<LudwigStage, StageClinicalMeta> = {
 // DEFAULT PROFILE WITH REALISTIC CLINICAL SAMPLES
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const DEFAULT_DAILY_PROTOCOL_ITEMS: DailyProtocolItem[] = [
-  {
-    id: "proto_1",
-    key: "topical_serum",
-    title: "Topical Minoxidil 5% / Growth Serum",
-    subtitle: "Morning & Night Application",
-    badge: "Vasodilator",
-    icon: "water-outline",
-    completed: true,
-    dosage: "1 mL (approx. 6 sprays or half dropper)",
-    time: "08:30 AM",
-    instructions: "Apply directly to dry scalp across hairline & crown. Gently tap with fingertips; do not wash hair for 4 hours.",
-  },
-  {
-    id: "proto_2",
-    key: "scalp_massage",
-    title: "Scalp Massage & Micro-circulation",
-    subtitle: "Myofascial Scalp Glide (4 Mins)",
-    badge: "Blood Flow",
-    icon: "hand-left-outline",
-    completed: true,
-    dosage: "4 Minutes",
-    durationMinutes: 4,
-    time: "09:00 AM",
-    instructions: "Use fingertip pads in circular motions along galea aponeurotica to relieve scalp tension and boost dermal papilla perfusion.",
-  },
-  {
-    id: "proto_3",
-    key: "laser_cap",
-    title: "Red Light Laser Cap (LLLT 650nm)",
-    subtitle: "Photobiomodulation Session",
-    badge: "10-Min Timer",
-    icon: "sunny-outline",
-    completed: false,
-    dosage: "10 Minutes Session",
-    durationMinutes: 10,
-    instructions: "Wear cap over clean dry scalp. 650nm medical-grade laser diodes stimulate mitochondrial ATP in follicular cells.",
-  },
-  {
-    id: "proto_4",
-    key: "oral_medication",
-    title: "Oral Finasteride 1mg / Biotin Complex",
-    subtitle: "Systemic DHT Inhibition & Keratin Building",
-    badge: "Oral Daily",
-    icon: "medkit-outline",
-    completed: true,
-    dosage: "1 Tablet with water",
-    time: "08:00 AM",
-    instructions: "Inhibits 5-alpha reductase enzyme to decrease scalp DHT levels by up to ~70%, preventing follicular miniaturization.",
-  },
-];
+// Daily Regrowth Routine Items are dynamically loaded from database (clinical_hair_protocols.daily_protocol)
+export const DEFAULT_DAILY_PROTOCOL_ITEMS: DailyProtocolItem[] = [];
 
 // Built-in verified local clinical transformation assets (Exact same individual)
 export const LOCAL_HAIR_ASSETS: Record<string, any> = {
@@ -431,169 +447,33 @@ export function resolveHairPhotoSource(
   return photo.photoUri;
 }
 
-// Sample baseline progression photos (Crown, Hairline, Temples) for instant interactive slider experience
-// Represents the EXACT SAME 32-year-old male before and after 90 days of medical therapy
-export const SAMPLE_HAIR_PHOTOS: HairProgressionPhoto[] = [
-  {
-    id: "photo_hairline_d1",
-    angle: "hairline",
-    photoUri: "photo_hairline_d1",
-    dayNumber: 1,
-    date: "2026-08-05T09:30:00.000Z",
-    caption:
-      "Day 1 Baseline — Frontal hairline recession (Norwood Stage III), temporal thinning with visible scalp.",
-    ghostOverlayUsed: false,
-  },
-  {
-    id: "photo_hairline_d90",
-    angle: "hairline",
-    photoUri: "photo_hairline_d90",
-    dayNumber: 90,
-    date: "2026-11-03T09:30:00.000Z",
-    caption:
-      "Day 90 Transformation — Exact same individual with filled-in temples, thick terminal hairline, +35% density.",
-    ghostOverlayUsed: true,
-  },
-  {
-    id: "photo_crown_d1",
-    angle: "crown",
-    photoUri: "photo_crown_d1",
-    dayNumber: 1,
-    date: "2026-08-05T09:40:00.000Z",
-    caption:
-      "Day 1 Baseline — Circular thinning zone at vertex whorl with visible scalp skin.",
-    ghostOverlayUsed: false,
-  },
-  {
-    id: "photo_crown_d90",
-    angle: "crown",
-    photoUri: "photo_crown_d90",
-    dayNumber: 90,
-    date: "2026-11-03T09:40:00.000Z",
-    caption:
-      "Day 90 Transformation — Exact same vertex angle, circular thinning closed with dense terminal coverage.",
-    ghostOverlayUsed: true,
-  },
-  {
-    id: "photo_temples_d1",
-    angle: "temples",
-    photoUri: "photo_temples_d1",
-    dayNumber: 1,
-    date: "2026-08-05T09:50:00.000Z",
-    caption:
-      "Day 1 Baseline — 45° lateral profile showing distinct fronto-temporal recession notch.",
-    ghostOverlayUsed: false,
-  },
-  {
-    id: "photo_temples_d90",
-    angle: "temples",
-    photoUri: "photo_temples_d90",
-    dayNumber: 90,
-    date: "2026-11-03T09:50:00.000Z",
-    caption:
-      "Day 90 Transformation — Exact same lateral angle, temporal notch filled with strong terminal hair peak.",
-    ghostOverlayUsed: true,
-  },
-];
+// Empty defaults for photos and shedding logs (populated dynamically by user / DB)
+export const SAMPLE_HAIR_PHOTOS: HairProgressionPhoto[] = [];
 
-export const SAMPLE_SHEDDING_LOGS: SheddingLog[] = [
-  {
-    id: "shed_w1",
-    date: "2026-09-10T10:00:00.000Z",
-    weekNumber: 1,
-    sheddingLevel: "normal",
-    estimatedHairsLost: "50–80 hairs",
-    densityRating: 3,
-    scalpSymptoms: ["Healthy"],
-    notes: "Baseline week before starting Minoxidil and LLLT cap.",
-  },
-  {
-    id: "shed_w3",
-    date: "2026-09-24T10:00:00.000Z",
-    weekNumber: 3,
-    sheddingLevel: "heavy",
-    estimatedHairsLost: "120–150 hairs",
-    densityRating: 2,
-    scalpSymptoms: ["Mild Itchiness"],
-    minoxidilPhaseNotice: true,
-    notes: "Expected Minoxidil dread shed! Weak telogen club hairs being ejected by new anagen bulbs.",
-  },
-  {
-    id: "shed_w6",
-    date: "2026-10-15T10:00:00.000Z",
-    weekNumber: 6,
-    sheddingLevel: "normal",
-    estimatedHairsLost: "60–80 hairs",
-    densityRating: 3,
-    scalpSymptoms: ["Healthy"],
-    notes: "Shedding stabilized back to baseline. Scalp calm.",
-  },
-  {
-    id: "shed_w10",
-    date: "2026-11-01T10:00:00.000Z",
-    weekNumber: 10,
-    sheddingLevel: "low",
-    estimatedHairsLost: "< 40 hairs",
-    densityRating: 4,
-    scalpSymptoms: ["Healthy"],
-    notes: "Noticeable reduction in shower hair fall! Follicle retention is strong.",
-  },
-];
+export const SAMPLE_SHEDDING_LOGS: SheddingLog[] = [];
 
 export const DEFAULT_HAIR_PROFILE: HairTreatmentProfile = {
-  photos: SAMPLE_HAIR_PHOTOS,
+  photos: [],
   currentStageAssessment: {
     id: "stage_init_1",
     pattern: "norwood",
-    selectedStage: "Stage III",
-    recordedDate: "2026-08-05T09:00:00.000Z",
-    stabilizationStatus: "Active Regrowth",
-    dhtRisk: "High",
-    stabilizationConfidence: 84,
-    recommendedTherapies: [
-      "Oral Finasteride 1mg daily",
-      "Topical Minoxidil 5%",
-      "Red Light Laser Cap (10 mins/day)",
-      "Bimonthly Scalp Microneedling",
-    ],
-    notes: "Patient exhibiting classic Norwood III recession with early stabilization since starting triple therapy.",
+    selectedStage: "Stage I",
+    recordedDate: new Date().toISOString(),
+    stabilizationStatus: "Early Stabilization",
+    dhtRisk: "Low",
+    stabilizationConfidence: 0,
+    recommendedTherapies: [],
+    notes: "",
   },
-  stageHistory: [
-    {
-      id: "stage_hist_0",
-      pattern: "norwood",
-      selectedStage: "Stage III",
-      recordedDate: "2026-08-05T09:00:00.000Z",
-      stabilizationStatus: "Active Thinning / Needs Protocol Adjustment",
-      dhtRisk: "High",
-      stabilizationConfidence: 50,
-      recommendedTherapies: ["Begin medical therapy"],
-      notes: "Baseline consultation diagnosis.",
-    },
-    {
-      id: "stage_hist_1",
-      pattern: "norwood",
-      selectedStage: "Stage III",
-      recordedDate: "2026-11-03T09:00:00.000Z",
-      stabilizationStatus: "Active Regrowth",
-      dhtRisk: "High",
-      stabilizationConfidence: 84,
-      recommendedTherapies: [
-        "Oral Finasteride 1mg daily",
-        "Topical Minoxidil 5%",
-        "Red Light Laser Cap (10 mins/day)",
-      ],
-      notes: "Day 90 evaluation: Follicle diameter +28%, shedding reduced to low.",
-    },
-  ],
+  stageHistory: [],
   dailyProtocol: {
-    todayItems: DEFAULT_DAILY_PROTOCOL_ITEMS,
-    streak: 18,
+    todayItems: [],
+    streak: 0,
     lastCompletedDate: new Date().toISOString().split("T")[0],
-    laserCapDurationSeconds: 600, // 10 minutes
+    laserCapDurationSeconds: 600,
   },
-  sheddingLogs: SAMPLE_SHEDDING_LOGS,
-  treatmentStartDate: "2026-08-05T00:00:00.000Z",
+  sheddingLogs: [],
+  treatmentStartDate: new Date().toISOString(),
   lastUpdatedDate: new Date().toISOString(),
 };
 
@@ -605,7 +485,7 @@ export async function loadHairProfile(): Promise<HairTreatmentProfile> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY_HAIR_TREATMENT);
     if (!raw) {
-      // Save default for first run
+      // Save empty default for first run
       await AsyncStorage.setItem(
         STORAGE_KEY_HAIR_TREATMENT,
         JSON.stringify(DEFAULT_HAIR_PROFILE)
@@ -617,25 +497,32 @@ export async function loadHairProfile(): Promise<HairTreatmentProfile> {
     // Check if new day to reset today's protocol completion (preserving streak)
     const todayStr = new Date().toISOString().split("T")[0];
     if (parsed.dailyProtocol?.lastCompletedDate !== todayStr) {
-      parsed.dailyProtocol.todayItems = (parsed.dailyProtocol.todayItems || DEFAULT_DAILY_PROTOCOL_ITEMS).map(
+      parsed.dailyProtocol.todayItems = (parsed.dailyProtocol.todayItems || []).map(
         (item) => ({ ...item, completed: false, time: undefined })
       );
       parsed.dailyProtocol.lastCompletedDate = todayStr;
     }
 
-    // Ensure sample photos exist if empty, or migrate older pexels photos to same-person local assets
-    if (!parsed.photos || parsed.photos.length === 0) {
-      parsed.photos = SAMPLE_HAIR_PHOTOS;
+    if (!parsed.photos) {
+      parsed.photos = [];
     } else {
-      parsed.photos = parsed.photos.map((p) => {
-        if (LOCAL_HAIR_ASSETS[p.id]) {
-          return {
-            ...p,
-            photoUri: p.id,
-          };
-        }
-        return p;
-      });
+      // Strip out any legacy hardcoded sample photos
+      parsed.photos = parsed.photos.filter(
+        (p) => !p.id.startsWith("photo_") || !LOCAL_HAIR_ASSETS[p.id]
+      );
+    }
+
+    if (!parsed.sheddingLogs) {
+      parsed.sheddingLogs = [];
+    } else {
+      // Strip out any legacy sample shedding logs
+      parsed.sheddingLogs = parsed.sheddingLogs.filter((s) => !s.id.startsWith("shed_w"));
+    }
+
+    if (!parsed.stageHistory) {
+      parsed.stageHistory = [];
+    } else {
+      parsed.stageHistory = parsed.stageHistory.filter((h) => !h.id.startsWith("stage_hist_"));
     }
 
     return parsed;
@@ -719,13 +606,504 @@ export function getStageMetadata(
   }
 }
 
-export function calculateTreatmentDays(startDateStr: string): number {
+export function calculateTreatmentDays(startDateStr?: string | null): number {
+  if (!startDateStr) return 1;
   try {
     const start = new Date(startDateStr).getTime();
     const now = Date.now();
     const diff = Math.max(0, Math.floor((now - start) / (1000 * 60 * 60 * 24)));
-    return diff || 90; // Default 90 if fresh
+    return diff + 1;
   } catch {
-    return 90;
+    return 1;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CLINICAL HAIR PROTOCOL ACCESSORS & SUPABASE DATABASE SYNC
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const STORAGE_KEY_CLINICAL_HAIR_PROTOCOLS = "@genestac_clinical_hair_protocols_v1";
+
+export const DEFAULT_HAIR_PROTOCOL_IDS: Record<string, string> = {
+  "Medical Hair Restoration": "69e4069f-46d6-4bb6-ac39-f5e8ecf00015",
+  "Hair PRP & PRF Biotherapy": "bbc32690-d60c-4027-bb86-61043b6f30f3",
+  "Transplant Consultation (FUE)": "1fd258b3-d9a0-4827-b6ed-30b6551a8e26",
+  "Red Light Laser Cap (LLLT)": "79e221ec-a9e6-4341-b115-56eae722486e",
+  "AI Scalp Analysis": "84fc9b20-ab0e-4515-84c4-43444f3972ea",
+  "Nutrition and Hormonal Evaluation": "4b6d8434-fadd-490b-9856-01d1a4de42e4",
+};
+
+let cachedHairProtocolsDb: Record<string, ClinicalHairProtocolRecord> | null = null;
+
+// Background hydration from local storage on module import
+AsyncStorage.getItem(STORAGE_KEY_CLINICAL_HAIR_PROTOCOLS)
+  .then((raw) => {
+    if (raw && !cachedHairProtocolsDb) {
+      try {
+        cachedHairProtocolsDb = JSON.parse(raw);
+      } catch (_) {}
+    }
+  })
+  .catch(() => {});
+
+export async function fetchClinicalHairProtocolsFromDb(): Promise<
+  Record<string, ClinicalHairProtocolRecord>
+> {
+  try {
+    const { data, error } = await supabase
+      .from("clinical_hair_protocols")
+      .select("*")
+      .eq("is_active", true)
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.warn("fetchClinicalHairProtocolsFromDb error, fallback to cache:", error.message);
+      if (!cachedHairProtocolsDb) {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY_CLINICAL_HAIR_PROTOCOLS);
+        if (raw) cachedHairProtocolsDb = JSON.parse(raw);
+      }
+      return cachedHairProtocolsDb || {};
+    }
+
+    if (data && data.length > 0) {
+      const result: Record<string, ClinicalHairProtocolRecord> = {};
+      data.forEach((row: any) => {
+        const dailyProtocol: DailyProtocolItem[] = Array.isArray(row.daily_protocol)
+          ? row.daily_protocol
+          : typeof row.daily_protocol === "string"
+          ? JSON.parse(row.daily_protocol)
+          : [];
+
+        const growthTimeline: HairGrowthPhase[] = Array.isArray(row.growth_timeline)
+          ? row.growth_timeline
+          : typeof row.growth_timeline === "string"
+          ? JSON.parse(row.growth_timeline)
+          : [];
+
+        const checklists: HairChecklistItem[] = Array.isArray(row.checklists)
+          ? row.checklists
+          : typeof row.checklists === "string"
+          ? JSON.parse(row.checklists)
+          : [];
+
+        result[row.protocol_name] = {
+          id: row.id,
+          meta: {
+            type: row.protocol_name,
+            category: row.category || "",
+            downtime: row.downtime || "",
+            indication: row.indication || "",
+            primaryFocus: row.primary_focus || "",
+            themeColor: row.theme_color || "#0284C7",
+            bgTint: row.bg_tint || "#E0F2FE",
+            badgeColor: row.badge_color || "#0284C7",
+            defaultNote: row.default_note || "",
+          },
+          dailyProtocol,
+          growthTimeline,
+          checklists,
+        };
+      });
+
+      cachedHairProtocolsDb = result;
+      await AsyncStorage.setItem(
+        STORAGE_KEY_CLINICAL_HAIR_PROTOCOLS,
+        JSON.stringify(result)
+      );
+      return result;
+    }
+
+    if (!cachedHairProtocolsDb) {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_CLINICAL_HAIR_PROTOCOLS);
+      if (raw) cachedHairProtocolsDb = JSON.parse(raw);
+    }
+    return cachedHairProtocolsDb || {};
+  } catch (err) {
+    console.warn("fetchClinicalHairProtocolsFromDb exception:", err);
+    if (!cachedHairProtocolsDb) {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY_CLINICAL_HAIR_PROTOCOLS);
+        if (raw) cachedHairProtocolsDb = JSON.parse(raw);
+      } catch (_) {}
+    }
+    return cachedHairProtocolsDb || {};
+  }
+}
+
+export function getAllClinicalHairProtocols(): ClinicalHairProtocolRecord[] {
+  if (cachedHairProtocolsDb && Object.values(cachedHairProtocolsDb).length > 0) {
+    return Object.values(cachedHairProtocolsDb);
+  }
+  return [];
+}
+
+export async function fetchClinicalHairTreatmentPlansFromDb(): Promise<string[]> {
+  try {
+    const { data, error } = await supabase
+      .from("clinical_hair_protocols")
+      .select("protocol_name")
+      .eq("is_active", true)
+      .order("created_at", { ascending: true });
+
+    if (!error && data && data.length > 0) {
+      return data.map((r: { protocol_name: string }) => r.protocol_name);
+    }
+  } catch (err) {
+    console.warn("fetchClinicalHairTreatmentPlansFromDb error:", err);
+  }
+
+  const cached = getAllClinicalHairProtocols();
+  return cached.map((p) => p.meta.type);
+}
+
+export function getClinicalHairProtocolId(protocolNameOrType?: string): string {
+  if (!protocolNameOrType) return DEFAULT_HAIR_PROTOCOL_IDS["Medical Hair Restoration"];
+  if (cachedHairProtocolsDb?.[protocolNameOrType]?.id) {
+    return cachedHairProtocolsDb[protocolNameOrType].id;
+  }
+  if (protocolNameOrType in DEFAULT_HAIR_PROTOCOL_IDS) {
+    return DEFAULT_HAIR_PROTOCOL_IDS[protocolNameOrType];
+  }
+  const match = Object.entries(cachedHairProtocolsDb || {}).find(([name]) =>
+    name.toLowerCase() === protocolNameOrType.toLowerCase()
+  );
+  if (match) return match[1].id;
+  return DEFAULT_HAIR_PROTOCOL_IDS["Medical Hair Restoration"];
+}
+
+export function getHairProtocolByClinicalId(
+  protocolId?: string
+): ClinicalHairProtocolRecord | undefined {
+  if (!protocolId) return undefined;
+  if (cachedHairProtocolsDb) {
+    const found = Object.values(cachedHairProtocolsDb).find((rec) => rec.id === protocolId);
+    if (found) return found;
+  }
+  const matchEntry = Object.entries(DEFAULT_HAIR_PROTOCOL_IDS).find(([, id]) => id === protocolId);
+  if (matchEntry) {
+    const protoName = matchEntry[0];
+    return cachedHairProtocolsDb?.[protoName];
+  }
+  return undefined;
+}
+
+export function getRecommendedHairProtocol(programName?: string): string {
+  if (!programName) return "Medical Hair Restoration";
+  const clean = programName.toLowerCase().trim();
+  const allNames = Object.keys(cachedHairProtocolsDb || DEFAULT_HAIR_PROTOCOL_IDS);
+  const matched = allNames.find(
+    (name) =>
+      name.toLowerCase() === clean ||
+      clean.includes(name.toLowerCase()) ||
+      name.toLowerCase().includes(clean)
+  );
+  if (matched) return matched;
+  return "Medical Hair Restoration";
+}
+
+const DEFAULT_FALLBACK_HAIR_META: HairProtocolMeta = {
+  type: "Medical Hair Restoration",
+  category: "Clinical Protocol",
+  downtime: "Consult Physician",
+  indication: "Clinical protocol details loading from medical database",
+  primaryFocus: "Follicular density & regrowth",
+  themeColor: "#0284C7",
+  bgTint: "#E0F2FE",
+  badgeColor: "#0284C7",
+  defaultNote: "Follow trichologist instructions.",
+};
+
+export function getHairProtocolMeta(protocolName?: string): HairProtocolMeta {
+  if (protocolName && cachedHairProtocolsDb?.[protocolName]?.meta) {
+    return cachedHairProtocolsDb[protocolName].meta;
+  }
+  if (cachedHairProtocolsDb) {
+    const first = Object.values(cachedHairProtocolsDb)[0];
+    if (first?.meta) return first.meta;
+  }
+  return {
+    ...DEFAULT_FALLBACK_HAIR_META,
+    type: protocolName || DEFAULT_FALLBACK_HAIR_META.type,
+  };
+}
+
+export function getDailyProtocolForHairType(protocolName?: string): DailyProtocolItem[] {
+  if (protocolName && cachedHairProtocolsDb?.[protocolName]?.dailyProtocol?.length) {
+    return cachedHairProtocolsDb[protocolName].dailyProtocol;
+  }
+  if (cachedHairProtocolsDb) {
+    const first = Object.values(cachedHairProtocolsDb)[0];
+    if (first?.dailyProtocol?.length) return first.dailyProtocol;
+  }
+  return [];
+}
+
+export function getGrowthTimelineForHair(protocolName?: string): HairGrowthPhase[] {
+  if (protocolName && cachedHairProtocolsDb?.[protocolName]?.growthTimeline?.length) {
+    return cachedHairProtocolsDb[protocolName].growthTimeline;
+  }
+  if (cachedHairProtocolsDb) {
+    const first = Object.values(cachedHairProtocolsDb)[0];
+    if (first?.growthTimeline?.length) return first.growthTimeline;
+  }
+  return [];
+}
+
+export function getChecklistForHair(protocolName?: string): HairChecklistItem[] {
+  if (protocolName && cachedHairProtocolsDb?.[protocolName]?.checklists?.length) {
+    return cachedHairProtocolsDb[protocolName].checklists;
+  }
+  if (cachedHairProtocolsDb) {
+    const first = Object.values(cachedHairProtocolsDb)[0];
+    if (first?.checklists?.length) return first.checklists;
+  }
+  return [];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PATIENT HAIR PLAN OPERATIONS (STRICTLY SUPABASE DB-DRIVEN, NO LOCAL CACHE RESURRECTION)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function clearPatientHairPlanLocalStorage(userId?: string): Promise<void> {
+  try {
+    const keys = [
+      "@patient_hair_plan_local-demo-user",
+      "@patient_hair_plan_history_local-demo-user",
+    ];
+    if (userId) {
+      keys.push(`@patient_hair_plan_${userId}`);
+      keys.push(`@patient_hair_plan_history_${userId}`);
+    }
+    await AsyncStorage.multiRemove(keys);
+  } catch (_) {}
+}
+
+export async function fetchActivePatientHairPlan(userId: string): Promise<PatientHairPlan | null> {
+  if (!userId) return null;
+  clearPatientHairPlanLocalStorage(userId);
+
+  try {
+    const { data, error } = await supabase
+      .from("patient_hair_plan")
+      .select("*")
+      .eq("user_id", userId)
+      .in("status", ["pending", "approved", "rejected"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      console.warn("fetchActivePatientHairPlan error from DB:", error.message);
+      return null;
+    }
+
+    if (data) {
+      let assignedProtocol = data.assigned_protocol;
+      if (!assignedProtocol && data.id) {
+        const matched = getHairProtocolByClinicalId(data.id);
+        if (matched) assignedProtocol = matched.meta.type;
+      }
+
+      const parsedData: PatientHairPlan = {
+        ...data,
+        id: data.id || (assignedProtocol ? getClinicalHairProtocolId(assignedProtocol) : undefined),
+        assigned_protocol: assignedProtocol,
+        daily_protocol: Array.isArray(data.daily_protocol)
+          ? data.daily_protocol
+          : typeof data.daily_protocol === "string"
+          ? JSON.parse(data.daily_protocol)
+          : [],
+        checklists: Array.isArray(data.checklists)
+          ? data.checklists
+          : typeof data.checklists === "string"
+          ? JSON.parse(data.checklists)
+          : [],
+      };
+      return parsedData;
+    }
+
+    return null;
+  } catch (err) {
+    console.warn("fetchActivePatientHairPlan exception:", err);
+    return null;
+  }
+}
+
+export async function fetchPatientHairPlanHistory(userId: string): Promise<PatientHairPlan[]> {
+  if (!userId) return [];
+  clearPatientHairPlanLocalStorage(userId);
+
+  try {
+    const { data, error } = await supabase
+      .from("patient_hair_plan")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("status", "completed")
+      .order("updated_at", { ascending: false });
+
+    if (error) {
+      console.warn("fetchPatientHairPlanHistory error from DB:", error.message);
+      return [];
+    }
+
+    if (data && data.length > 0) {
+      return data.map((item: any) => {
+        let assigned = item.assigned_protocol;
+        if (!assigned && item.id) {
+          const matched = getHairProtocolByClinicalId(item.id);
+          if (matched) assigned = matched.meta.type;
+        }
+        return {
+          ...item,
+          id: item.id || (assigned ? getClinicalHairProtocolId(assigned) : undefined),
+          assigned_protocol: assigned,
+          daily_protocol: Array.isArray(item.daily_protocol)
+            ? item.daily_protocol
+            : typeof item.daily_protocol === "string"
+            ? JSON.parse(item.daily_protocol)
+            : [],
+          checklists: Array.isArray(item.checklists)
+            ? item.checklists
+            : typeof item.checklists === "string"
+            ? JSON.parse(item.checklists)
+            : [],
+        };
+      });
+    }
+
+    return [];
+  } catch (err) {
+    console.warn("fetchPatientHairPlanHistory exception:", err);
+    return [];
+  }
+}
+
+export async function upsertPatientHairPlan(
+  plan: Partial<PatientHairPlan> & { user_id: string; program_name: string }
+): Promise<PatientHairPlan> {
+  if (!plan.user_id || plan.user_id === "local-demo-user") {
+    return plan as PatientHairPlan;
+  }
+
+  const assignedProtocol =
+    plan.assigned_protocol || getRecommendedHairProtocol(plan.program_name);
+
+  const basePayload: Record<string, any> = {
+    user_id: plan.user_id,
+    program_name: plan.program_name,
+    status: plan.status || "pending",
+    assigned_protocol: assignedProtocol,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (plan.appointment_id !== undefined) basePayload.appointment_id = plan.appointment_id;
+  if (plan.norwood_ludwig_stage !== undefined) {
+    basePayload.norwood_ludwig_stage = plan.norwood_ludwig_stage;
+  }
+  if (plan.hair_loss_pattern !== undefined) {
+    basePayload.hair_loss_pattern = plan.hair_loss_pattern;
+  }
+  if (plan.doctor_notes !== undefined) basePayload.doctor_notes = plan.doctor_notes;
+  if (plan.doctor_name !== undefined) basePayload.doctor_name = plan.doctor_name;
+  if (plan.approved_by_doctor_id !== undefined) {
+    basePayload.approved_by_doctor_id = plan.approved_by_doctor_id;
+  }
+  if (plan.approved_at !== undefined) basePayload.approved_at = plan.approved_at;
+  if (plan.treatment_start_date !== undefined) {
+    basePayload.treatment_start_date = plan.treatment_start_date;
+  }
+  if (plan.current_day !== undefined) basePayload.current_day = plan.current_day;
+  if (plan.daily_protocol !== undefined) basePayload.daily_protocol = plan.daily_protocol;
+  if (plan.checklists !== undefined) basePayload.checklists = plan.checklists;
+  if (plan.expiry !== undefined) basePayload.expiry = plan.expiry;
+
+  const parseHairPlanRow = (row: any): PatientHairPlan => ({
+    ...row,
+    daily_protocol: Array.isArray(row.daily_protocol)
+      ? row.daily_protocol
+      : typeof row.daily_protocol === "string"
+      ? JSON.parse(row.daily_protocol)
+      : [],
+    checklists: Array.isArray(row.checklists)
+      ? row.checklists
+      : typeof row.checklists === "string"
+      ? JSON.parse(row.checklists)
+      : [],
+  });
+
+  try {
+    // 1. Update existing row owned by this user if plan.id was provided
+    if (plan.id) {
+      const { data: updatedData, error: updateErr } = await supabase
+        .from("patient_hair_plan")
+        .update(basePayload)
+        .eq("id", plan.id)
+        .eq("user_id", plan.user_id)
+        .select()
+        .maybeSingle();
+
+      if (!updateErr && updatedData) {
+        return parseHairPlanRow(updatedData);
+      }
+    }
+
+    // 2. Reuse active (non-completed) plan for this user to avoid PK collisions or overwriting completed history
+    const { data: existingActive } = await supabase
+      .from("patient_hair_plan")
+      .select("id")
+      .eq("user_id", plan.user_id)
+      .in("status", ["pending", "approved", "rejected"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (existingActive?.id) {
+      const { data: updatedActive, error: activeErr } = await supabase
+        .from("patient_hair_plan")
+        .update(basePayload)
+        .eq("id", existingActive.id)
+        .eq("user_id", plan.user_id)
+        .select()
+        .single();
+
+      if (!activeErr && updatedActive) {
+        return parseHairPlanRow(updatedActive);
+      }
+    }
+
+    // 3. Insert new plan with DB-generated UUID
+    const { data: insertedData, error: insertErr } = await supabase
+      .from("patient_hair_plan")
+      .insert(basePayload)
+      .select()
+      .single();
+
+    if (insertErr) {
+      console.warn("upsertPatientHairPlan error from DB:", insertErr.message);
+      return { ...basePayload, id: plan.id } as PatientHairPlan;
+    }
+
+    if (insertedData) {
+      return parseHairPlanRow(insertedData);
+    }
+  } catch (err) {
+    console.warn("upsertPatientHairPlan exception:", err);
+  }
+
+  return { ...basePayload, id: plan.id } as PatientHairPlan;
+}
+
+export async function deletePatientHairPlan(userId: string): Promise<void> {
+  if (!userId || userId === "local-demo-user") return;
+  clearPatientHairPlanLocalStorage(userId);
+  try {
+    // Only delete active/pending/rejected plans — preserve permanent completed treatment history
+    await supabase
+      .from("patient_hair_plan")
+      .delete()
+      .eq("user_id", userId)
+      .in("status", ["pending", "approved", "rejected"]);
+  } catch (err) {
+    console.warn("deletePatientHairPlan error:", err);
   }
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
 import {
   View,
   Text,
@@ -8,32 +8,47 @@ import {
   TextInput,
   Modal,
   Alert,
-  Animated,
   Dimensions,
   ActivityIndicator,
   Switch,
+  RefreshControl,
 } from "react-native";
-import { router } from "expo-router";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { router, useFocusEffect } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import Svg, {
-  Path,
   Circle,
   Defs,
   LinearGradient as SvgGradient,
   Stop,
 } from "react-native-svg";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import TopNavbar from "@/components/dashboard/TopNavbar";
-import { LONGEVITY_SECTIONS } from "@/constants/longevityPlans";
 import { VerticalGoalBottomNav } from "@/components/dashboard/VerticalGoalBottomNav";
 import { getPrimaryGoalInfo, fetchUserPrimaryGoal } from "@/lib/primaryGoal";
 import { supabase } from "@/lib/supabase";
 import { SafeLinearGradient as LinearGradient } from "@/components/ui/SafeLinearGradient";
-import { LongevityAgeMeter } from "@/components/dashboard/LongevityAgeMeter";
 import { BiomarkerAgeUnlockCard } from "@/components/longevity/BiomarkerAgeUnlockCard";
 import { BookBiomarkerTestModal } from "@/components/longevity/BookBiomarkerTestModal";
 import { UploadBiomarkerReportModal } from "@/components/longevity/UploadBiomarkerReportModal";
-import { DEMO_HEALTHY_BIOMARKERS } from "@/constants/longevityBiomarkers";
+import {
+  LongevitySupplement,
+  LongevitySupplementPreset,
+  LongevityProfile,
+  EMPTY_LONGEVITY_PROFILE,
+  todayLocalDateStr,
+  clearLongevityLocalStorage,
+  fetchClinicalLongevitySupplementsFromDb,
+  fetchPatientLongevityProfile,
+  upsertPatientLongevityProfile,
+  fetchPatientLongevitySupplements,
+  savePatientLongevitySupplement,
+  togglePatientSupplementCompleted,
+  togglePatientSupplementReminderDb,
+  deletePatientLongevitySupplement,
+  loadStarterSupplementsToPatient,
+  saveLongevityBiomarkerReport,
+  fetchLatestBiomarkerTestAppointment,
+  fetchLatestLongevityBiomarkerReport,
+} from "@/lib/longevity";
 import {
   getNotificationPreferences,
   saveNotificationPreferences,
@@ -44,8 +59,6 @@ import {
   syncAllNotifications,
   requestNotificationPermissions,
 } from "@/lib/notifications";
-
-const { width } = Dimensions.get("window");
 
 // Longevity Color Palette (Cosmic Indigo, Electric Cyan, Emerald, Violet)
 const PALETTE = {
@@ -66,283 +79,6 @@ const PALETTE = {
   borderLight: "#E2E8F0",
 };
 
-export interface LongevitySupplement {
-  id: string;
-  name: string;
-  dose: string;
-  role: string;
-  timing: "morning" | "afternoon" | "evening" | "bedtime";
-  timeHour: number; // 0-23
-  timeMinute: number; // 0-59
-  reminderEnabled: boolean;
-  color?: string;
-  isCustom?: boolean;
-}
-
-export const DEFAULT_SUPPLEMENTS: LongevitySupplement[] = [
-  {
-    id: "nmn",
-    name: "NMN (Nicotinamide Mononucleotide)",
-    dose: "500 mg",
-    role: "NAD+ booster & SIRT1 DNA repair",
-    timing: "morning",
-    timeHour: 8,
-    timeMinute: 0,
-    reminderEnabled: true,
-    color: "#0891B2",
-  },
-  {
-    id: "resveratrol",
-    name: "Trans-Resveratrol (Micronized)",
-    dose: "500 mg",
-    role: "Sirtuin activator & vascular defense",
-    timing: "morning",
-    timeHour: 8,
-    timeMinute: 0,
-    reminderEnabled: true,
-    color: "#9333EA",
-  },
-  {
-    id: "coq10",
-    name: "CoQ10 (Ubiquinol Active Form)",
-    dose: "100 mg",
-    role: "Mitochondrial ATP electron transport",
-    timing: "morning",
-    timeHour: 8,
-    timeMinute: 30,
-    reminderEnabled: true,
-    color: "#EA580C",
-  },
-  {
-    id: "spermidine",
-    name: "Wheat Germ Spermidine",
-    dose: "5 mg",
-    role: "Autophagy inducer & cell renewal",
-    timing: "morning",
-    timeHour: 8,
-    timeMinute: 30,
-    reminderEnabled: true,
-    color: "#16A34A",
-  },
-  {
-    id: "apigenin",
-    name: "Chamomile Apigenin (98%)",
-    dose: "50 mg",
-    role: "CD38 inhibitor (protects NAD+ depletion)",
-    timing: "evening",
-    timeHour: 20,
-    timeMinute: 0,
-    reminderEnabled: true,
-    color: "#059669",
-  },
-  {
-    id: "magnesium",
-    name: "Magnesium L-Threonate",
-    dose: "400 mg",
-    role: "Blood-brain barrier crossing, deep REM sleep",
-    timing: "bedtime",
-    timeHour: 21,
-    timeMinute: 30,
-    reminderEnabled: true,
-    color: "#4F46E5",
-  },
-  {
-    id: "ashwagandha",
-    name: "KSM-66 Organic Ashwagandha",
-    dose: "300 mg",
-    role: "Nocturnal cortisol & stress dampening",
-    timing: "bedtime",
-    timeHour: 21,
-    timeMinute: 30,
-    reminderEnabled: true,
-    color: "#D97706",
-  },
-];
-
-export const SUPPLEMENT_PRESETS = [
-  {
-    name: "NMN",
-    dose: "500 mg",
-    role: "NAD+ booster & SIRT1 DNA repair",
-    timing: "morning" as const,
-    hour: 8,
-    minute: 0,
-    color: "#0891B2",
-  },
-  {
-    name: "Trans-Resveratrol",
-    dose: "500 mg",
-    role: "Sirtuin activator & vascular defense",
-    timing: "morning" as const,
-    hour: 8,
-    minute: 0,
-    color: "#9333EA",
-  },
-  {
-    name: "CoQ10 Ubiquinol",
-    dose: "100 mg",
-    role: "Mitochondrial ATP electron transport",
-    timing: "morning" as const,
-    hour: 8,
-    minute: 30,
-    color: "#EA580C",
-  },
-  {
-    name: "Spermidine",
-    dose: "5 mg",
-    role: "Autophagy inducer & cell renewal",
-    timing: "morning" as const,
-    hour: 8,
-    minute: 30,
-    color: "#16A34A",
-  },
-  {
-    name: "Vitamin D3 + K2",
-    dose: "5000 IU",
-    role: "Bone density & arterial calcium defense",
-    timing: "morning" as const,
-    hour: 9,
-    minute: 0,
-    color: "#F59E0B",
-  },
-  {
-    name: "Omega-3 (EPA/DHA)",
-    dose: "1000 mg",
-    role: "Cardiovascular defense & neuroprotection",
-    timing: "afternoon" as const,
-    hour: 13,
-    minute: 0,
-    color: "#0284C7",
-  },
-  {
-    name: "Creatine Monohydrate",
-    dose: "5 g",
-    role: "Cellular energy buffer & cognition",
-    timing: "afternoon" as const,
-    hour: 14,
-    minute: 0,
-    color: "#6366F1",
-  },
-  {
-    name: "Berberine HCL",
-    dose: "500 mg",
-    role: "AMPK activation & glucose metabolism",
-    timing: "evening" as const,
-    hour: 19,
-    minute: 30,
-    color: "#10B981",
-  },
-  {
-    name: "Apigenin",
-    dose: "50 mg",
-    role: "CD38 inhibitor (NAD+ protection) & calm",
-    timing: "evening" as const,
-    hour: 20,
-    minute: 0,
-    color: "#059669",
-  },
-  {
-    name: "Magnesium L-Threonate",
-    dose: "400 mg",
-    role: "Brain bioavailability & deep REM sleep",
-    timing: "bedtime" as const,
-    hour: 21,
-    minute: 30,
-    color: "#4F46E5",
-  },
-  {
-    name: "KSM-66 Ashwagandha",
-    dose: "300 mg",
-    role: "Nocturnal cortisol & stress dampening",
-    timing: "bedtime" as const,
-    hour: 21,
-    minute: 30,
-    color: "#D97706",
-  },
-  {
-    name: "Glycine",
-    dose: "3 g",
-    role: "Core temp reduction & sleep architecture",
-    timing: "bedtime" as const,
-    hour: 22,
-    minute: 0,
-    color: "#8B5CF6",
-  },
-];
-
-interface LongevityProfile {
-  chronoAge: number;
-  bioAge: number;
-  paceOfAging: number; // e.g., 0.84 (years aged per chronological year)
-  vo2Max: number; // e.g. 48.5
-  nadIndex: number; // e.g. 88
-  restingHeartRate: number; // e.g. 54
-  hrv: number; // e.g. 68
-  fastingProtocol: "16:8" | "18:6" | "20:4" | "OMAD";
-  fastingActive: boolean;
-  fastingStartTime: string | null; // ISO date string
-  eatingStartHour?: number; // e.g. 12 (12 PM)
-  eatingEndHour?: number; // e.g. 20 (8 PM)
-  fastingRemindersEnabled?: boolean;
-  supplements?: LongevitySupplement[];
-  supplementsDone: Record<string, boolean>;
-  supplementStreak: number;
-  lastUpdatedDate: string;
-  hasBookedTest?: boolean;
-  hasUploadedReport?: boolean;
-  biomarkersData?: Record<string, number>;
-  lastTestBookedDate?: string;
-  reportUploadedDate?: string;
-  // Assessment fields
-  sleepHours?: "<6" | "6-7" | "7-8" | "8-9" | ">9";
-  fitnessLevel?: number;
-  fastingDays?: number;
-  smokingStatus?: "never" | "former" | "occasional" | "daily";
-  strengthDaysPerWeek?: number;
-  dailyStepsRange?: "<4k" | "4k-7k" | "8k-10k" | "10k+";
-  alcoholPerWeek?: "none" | "1-3" | "4-7" | "8-14" | "15+";
-  profileHeight?: number | null;
-  profileWeight?: number | null;
-}
-
-const DEFAULT_PROFILE: LongevityProfile = {
-  chronoAge: 38,
-  bioAge: 33.4,
-  paceOfAging: 0.84,
-  vo2Max: 48.5,
-  nadIndex: 88,
-  restingHeartRate: 54,
-  hrv: 68,
-  fastingProtocol: "16:8",
-  fastingActive: true,
-  fastingStartTime: new Date(Date.now() - 14.5 * 3600 * 1000).toISOString(), // 14.5 hours ago
-  eatingStartHour: 12,
-  eatingEndHour: 20,
-  fastingRemindersEnabled: true,
-  supplements: DEFAULT_SUPPLEMENTS,
-  supplementsDone: {
-    nmn: true,
-    resveratrol: true,
-    coq10: true,
-    spermidine: false,
-    magnesium: false,
-    apigenin: false,
-    ashwagandha: false,
-  },
-  supplementStreak: 14,
-  lastUpdatedDate: new Date().toISOString().split("T")[0],
-  hasBookedTest: false,
-  hasUploadedReport: false,
-  biomarkersData: DEMO_HEALTHY_BIOMARKERS,
-  sleepHours: "7-8",
-  fitnessLevel: 3,
-  fastingDays: 5,
-  smokingStatus: "never",
-  strengthDaysPerWeek: 2,
-  dailyStepsRange: "8k-10k",
-  alcoholPerWeek: "none",
-};
-
 const PROTOCOL_HOURS: Record<string, number> = {
   "16:8": 16,
   "18:6": 18,
@@ -352,10 +88,18 @@ const PROTOCOL_HOURS: Record<string, number> = {
 
 export default function LongevityScreen() {
   const [isUserPrimaryGoal, setIsUserPrimaryGoal] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const goalInfo = getPrimaryGoalInfo("Longevity");
 
-  // Main longevity state
-  const [profile, setProfile] = useState<LongevityProfile>(DEFAULT_PROFILE);
+  // Main longevity state (loaded from Supabase DB)
+  const [profile, setProfile] = useState<LongevityProfile>(EMPTY_LONGEVITY_PROFILE);
+  const [supplements, setSupplements] = useState<LongevitySupplement[]>([]);
+  const [supplementPresets, setSupplementPresets] = useState<
+    LongevitySupplementPreset[]
+  >([]);
+  const [isLoadingStarterStack, setIsLoadingStarterStack] = useState(false);
+
   const [activeTab, setActiveTab] = useState<
     "dashboard" | "stack" | "clinical"
   >("dashboard");
@@ -364,9 +108,6 @@ export default function LongevityScreen() {
   const [showBioModal, setShowBioModal] = useState(false);
   const [showFastingScheduleModal, setShowFastingScheduleModal] =
     useState(false);
-  const [showTreatmentModal, setShowTreatmentModal] = useState(false);
-  const [treatmentTab, setTreatmentTab] = useState<string>("all");
-  const [treatmentSearchQuery, setTreatmentSearchQuery] = useState("");
   const [showConsultModal, setShowConsultModal] = useState(false);
   const [selectedPlanTitle, setSelectedPlanTitle] = useState("");
   const [consultName, setConsultName] = useState("");
@@ -387,6 +128,7 @@ export default function LongevityScreen() {
   const [editingSupplementId, setEditingSupplementId] = useState<string | null>(
     null,
   );
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [suppFormName, setSuppFormName] = useState("");
   const [suppFormDose, setSuppFormDose] = useState("");
   const [suppFormRole, setSuppFormRole] = useState("");
@@ -403,25 +145,23 @@ export default function LongevityScreen() {
 
   // Fasting Schedule Customization State
   const [selectedEatingStart, setSelectedEatingStart] = useState<number>(
-    profile.eatingStartHour ?? 12,
+    EMPTY_LONGEVITY_PROFILE.eatingStartHour,
   );
   const [isSyncingNotifs, setIsSyncingNotifs] = useState(false);
 
   // Input states for Bio-Age Calculator Modal
-  const [calcChrono, setCalcChrono] = useState(
-    String(DEFAULT_PROFILE.chronoAge),
-  );
+  const [calcChrono, setCalcChrono] = useState("");
   const [calcSleepHours, setCalcSleepHours] = useState<
     "<6" | "6-7" | "7-8" | "8-9" | ">9"
   >("7-8");
-  const [calcFitnessLevel, setCalcFitnessLevel] = useState<number>(3); // 1: Sedentary, 2: Light, 3: Active, 4: Peak
+  const [calcFitnessLevel, setCalcFitnessLevel] = useState<number>(3);
   const [calcFastingDays, setCalcFastingDays] = useState<number>(5);
-  const [calcStrengthDays, setCalcStrengthDays] = useState<number>(2); // 0: 0 days, 1: 1-2 days, 2: 3-4 days, 3: 5+ days
+  const [calcStrengthDays, setCalcStrengthDays] = useState<number>(2);
   const [calcDailySteps, setCalcDailySteps] = useState<
     "<4k" | "4k-7k" | "8k-10k" | "10k+"
   >("8k-10k");
   const [calcRhr, setCalcRhr] = useState<number>(
-    DEFAULT_PROFILE.restingHeartRate || 62,
+    EMPTY_LONGEVITY_PROFILE.restingHeartRate,
   );
   const [calcSmoking, setCalcSmoking] = useState<
     "never" | "former" | "occasional" | "daily"
@@ -464,6 +204,7 @@ export default function LongevityScreen() {
   const getProtocolEatingHours = (protocol: string) => {
     if (protocol === "16:8") return 8;
     if (protocol === "18:6") return 6;
+    if (protocol === "20:4") return 4;
     if (protocol === "OMAD") return 1;
     return 8;
   };
@@ -471,6 +212,7 @@ export default function LongevityScreen() {
   const getProtocolFastingHours = (protocol: string) => {
     if (protocol === "16:8") return 16;
     if (protocol === "18:6") return 18;
+    if (protocol === "20:4") return 20;
     if (protocol === "OMAD") return 23;
     return 16;
   };
@@ -681,146 +423,170 @@ export default function LongevityScreen() {
     }
   };
 
-  // Load from local storage & Supabase
-  useEffect(() => {
-    async function loadData() {
-      try {
-        let parsed: any = null;
-        const stored = await AsyncStorage.getItem(
-          "@genestac_longevity_profile",
-        );
-        if (stored) {
-          parsed = JSON.parse(stored);
-          const today = new Date().toISOString().split("T")[0];
-          if (parsed.lastUpdatedDate !== today) {
-            // New day: keep streak, reset daily supplement checklist
-            parsed.supplementsDone = {};
-            parsed.lastUpdatedDate = today;
-          }
-          if (parsed.eatingStartHour === undefined) {
-            parsed.eatingStartHour = 12;
-            parsed.eatingEndHour = 20;
-            parsed.fastingRemindersEnabled = true;
-          }
-          if (
-            !parsed.supplements ||
-            !Array.isArray(parsed.supplements) ||
-            parsed.supplements.length === 0
-          ) {
-            parsed.supplements = DEFAULT_SUPPLEMENTS;
-          }
-          if (parsed.hasBookedTest === undefined) {
-            parsed.hasBookedTest = false;
-          }
-          if (parsed.hasUploadedReport === undefined) {
-            parsed.hasUploadedReport = false;
-          }
-          if (!parsed.biomarkersData) {
-            parsed.biomarkersData = DEMO_HEALTHY_BIOMARKERS;
-          }
-          setProfile(parsed);
-          setSelectedEatingStart(parsed.eatingStartHour ?? 12);
+  // Load directly from Supabase DB (no AsyncStorage profile caching)
+  const loadData = useCallback(async () => {
+    try {
+      await clearLongevityLocalStorage();
 
-          // Sync supplement schedules to storage
-          const schedules: SupplementScheduleItem[] = parsed.supplements.map(
-            (s: LongevitySupplement) => ({
-              id: s.id,
-              name: s.name,
-              dose: s.dose,
-              role: s.role,
-              hour: s.timeHour,
-              minute: s.timeMinute,
-              enabled: s.reminderEnabled,
-            }),
-          );
-          await saveStoredSupplementSchedules(schedules);
+      const [presetsFromDb, sessionRes] = await Promise.all([
+        fetchClinicalLongevitySupplementsFromDb(),
+        supabase.auth.getSession(),
+      ]);
 
-          // Restore previously calculated assessment values if available
-          if (parsed.chronoAge) setCalcChrono(String(parsed.chronoAge));
-          if (parsed.sleepHours) setCalcSleepHours(parsed.sleepHours);
-          if (parsed.fitnessLevel) setCalcFitnessLevel(parsed.fitnessLevel);
-          if (parsed.fastingDays) setCalcFastingDays(parsed.fastingDays);
-          if (parsed.strengthDaysPerWeek !== undefined)
-            setCalcStrengthDays(parsed.strengthDaysPerWeek);
-          if (parsed.dailyStepsRange) setCalcDailySteps(parsed.dailyStepsRange);
-          if (parsed.restingHeartRate) setCalcRhr(parsed.restingHeartRate);
-          if (parsed.smokingStatus) setCalcSmoking(parsed.smokingStatus);
-          if (parsed.alcoholPerWeek) setCalcAlcohol(parsed.alcoholPerWeek);
+      setSupplementPresets(presetsFromDb);
+
+      const session = sessionRes?.data?.session;
+      const uid = session?.user?.id || null;
+      setCurrentUserId(uid);
+
+      if (session?.user && uid) {
+        if (session.user.user_metadata?.full_name) {
+          setConsultName(session.user.user_metadata.full_name);
+        }
+        if (session.user.email) {
+          setConsultEmail(session.user.email);
+        }
+        if (session.user.phone) {
+          setConsultPhone(session.user.phone);
         }
 
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (session?.user) {
-          const goal = await fetchUserPrimaryGoal(session.user.id);
-          const isGoal = !!goal && goal.toLowerCase().includes("longevity");
-          setIsUserPrimaryGoal(isGoal);
-
-          if (session.user.user_metadata?.full_name) {
-            setConsultName(session.user.user_metadata.full_name);
-          }
-          if (session.user.email) {
-            setConsultEmail(session.user.email);
-          }
-          if (session.user.phone) {
-            setConsultPhone(session.user.phone);
-          }
-
-          // Fetch user metadata & weight loss journey from users table (same as Profile screen)
-          const { data: userData } = await supabase
+        const [
+          goal,
+          dbProfile,
+          dbSupps,
+          bookingStatus,
+          reportStatus,
+          userRes,
+        ] = await Promise.all([
+          fetchUserPrimaryGoal(uid),
+          fetchPatientLongevityProfile(uid),
+          fetchPatientLongevitySupplements(uid),
+          fetchLatestBiomarkerTestAppointment(uid),
+          fetchLatestLongevityBiomarkerReport(uid),
+          supabase
             .from("users")
             .select("metadata, weight_loss_journey")
-            .eq("id", session.user.id)
-            .maybeSingle();
+            .eq("id", uid)
+            .maybeSingle(),
+        ]);
 
-          if (userData) {
-            const meta = userData.metadata;
-            const journey = userData.weight_loss_journey;
+        const isGoal = !!goal && goal.toLowerCase().includes("longevity");
+        setIsUserPrimaryGoal(isGoal);
 
-            if (meta?.full_name && !session.user.user_metadata?.full_name) {
-              setConsultName(meta.full_name);
+        const loadedProfile: LongevityProfile = dbProfile
+          ? { ...dbProfile }
+          : { ...EMPTY_LONGEVITY_PROFILE };
+
+        // Reconcile denormalized flags against actual appointment / report rows in DB
+        let needsProfileSync = false;
+        if (bookingStatus.ok && loadedProfile.hasBookedTest && !bookingStatus.appointment) {
+          loadedProfile.hasBookedTest = false;
+          loadedProfile.lastTestBookedDate = null;
+          needsProfileSync = Boolean(dbProfile);
+        }
+        if (reportStatus.ok && loadedProfile.hasUploadedReport && !reportStatus.report) {
+          loadedProfile.hasUploadedReport = false;
+          loadedProfile.biomarkersData = null;
+          loadedProfile.reportUploadedDate = null;
+          needsProfileSync = Boolean(dbProfile);
+        }
+        if (needsProfileSync) {
+          await upsertPatientLongevityProfile(uid, loadedProfile);
+        }
+
+        const userData = userRes?.data;
+        if (userData) {
+          const meta = userData.metadata;
+          const journey = userData.weight_loss_journey;
+
+          if (meta?.full_name && !session.user.user_metadata?.full_name) {
+            setConsultName(meta.full_name);
+          }
+          if (meta?.phone && !session.user.phone) {
+            setConsultPhone(meta.phone);
+          }
+
+          let weightVal: number | null = null;
+          if (Array.isArray(journey?.history) && journey.history.length > 0) {
+            const sorted = [...journey.history].sort(
+              (a: any, b: any) =>
+                new Date(b.date).getTime() - new Date(a.date).getTime(),
+            );
+            const latest = sorted[0]?.weight;
+            if (latest != null && !isNaN(Number(latest))) {
+              weightVal = Number(latest);
             }
-            if (meta?.phone && !session.user.phone) {
-              setConsultPhone(meta.phone);
-            }
+          } else if (journey?.startingWeight != null) {
+            weightVal = Number(journey.startingWeight);
+          } else if (meta?.weight != null) {
+            weightVal = Number(meta.weight);
+          }
 
-            let weightVal: number | null = null;
-            if (Array.isArray(journey?.history) && journey.history.length > 0) {
-              const sorted = [...journey.history].sort(
-                (a: any, b: any) =>
-                  new Date(b.date).getTime() - new Date(a.date).getTime(),
-              );
-              const latest = sorted[0]?.weight;
-              if (latest != null && !isNaN(Number(latest))) {
-                weightVal = Number(latest);
-              }
-            } else if (journey?.startingWeight != null) {
-              weightVal = Number(journey.startingWeight);
-            } else if (meta?.weight != null) {
-              weightVal = Number(meta.weight);
-            }
+          const heightVal = meta?.height ? Number(meta.height) : null;
+          const ageVal = meta?.age ? Number(meta.age) : null;
 
-            const heightVal = meta?.height ? Number(meta.height) : null;
-            const ageVal = meta?.age ? Number(meta.age) : null;
-
-            if (heightVal) setUserHeight(heightVal);
-            if (weightVal) setUserWeight(weightVal);
-            if (ageVal) {
-              setConsultAge(String(ageVal));
-              if (!parsed || !parsed.chronoAge) {
-                setCalcChrono(String(ageVal));
-              }
-            } else if (parsed?.chronoAge) {
-              setConsultAge(String(parsed.chronoAge));
+          if (heightVal) setUserHeight(heightVal);
+          if (weightVal) setUserWeight(weightVal);
+          if (ageVal) {
+            setConsultAge(String(ageVal));
+            if (!loadedProfile.chronoAge || loadedProfile.chronoAge <= 0) {
+              loadedProfile.chronoAge = ageVal;
             }
           }
         }
-      } catch (e) {
-        console.log("Error loading longevity profile:", e);
+
+        if (loadedProfile.chronoAge > 0) {
+          setCalcChrono(String(loadedProfile.chronoAge));
+          if (!consultAge) setConsultAge(String(loadedProfile.chronoAge));
+        }
+        setCalcSleepHours(loadedProfile.sleepHours);
+        setCalcFitnessLevel(loadedProfile.fitnessLevel);
+        setCalcFastingDays(loadedProfile.fastingDays);
+        setCalcStrengthDays(loadedProfile.strengthDaysPerWeek);
+        setCalcDailySteps(loadedProfile.dailyStepsRange);
+        setCalcRhr(loadedProfile.restingHeartRate);
+        setCalcSmoking(loadedProfile.smokingStatus);
+        setCalcAlcohol(loadedProfile.alcoholPerWeek);
+
+        setProfile(loadedProfile);
+        setSelectedEatingStart(loadedProfile.eatingStartHour);
+        setSupplements(dbSupps);
+
+        // Sync OS notification schedules with live DB supplements
+        const schedules: SupplementScheduleItem[] = dbSupps.map((s) => ({
+          id: s.id,
+          name: s.name,
+          dose: s.dose,
+          role: s.role,
+          hour: s.timeHour,
+          minute: s.timeMinute,
+          enabled: s.reminderEnabled,
+        }));
+        await saveStoredSupplementSchedules(schedules);
+      } else {
+        setProfile({ ...EMPTY_LONGEVITY_PROFILE });
+        setSupplements([]);
+        await saveStoredSupplementSchedules([]);
       }
+    } catch (e) {
+      console.log("Error loading longevity profile:", e);
     }
-    loadData();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [loadData]),
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadData();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadData]);
 
   const handleSubmitConsultation = async () => {
     if (!consultName.trim()) {
@@ -846,13 +612,19 @@ export default function LongevityScreen() {
       const { data: sessionData } = await supabase.auth.getSession();
       const patientId = sessionData?.session?.user?.id || null;
 
+      if (!patientId) {
+        Alert.alert("Sign In Required", "Please sign in to book a longevity consultation.");
+        return;
+      }
+
       const { data: staffData } = await supabase
         .from("staffs")
         .select("id")
+        .eq("is_active", true)
         .limit(1)
         .maybeSingle();
 
-      const doctorId = staffData?.id || null;
+      const doctorId = staffData?.id || "2692d4be-b4d5-407d-ad60-6f035d8e4d37";
       const scheduledAt = new Date().toISOString();
       const bookingTitle = selectedPlanTitle
         ? `Book Plan: ${selectedPlanTitle}`
@@ -860,6 +632,7 @@ export default function LongevityScreen() {
 
       const appointmentPayload: Record<string, any> = {
         patient_id: patientId,
+        doctor_id: doctorId,
         scheduled_at: scheduledAt,
         status: "pending",
         title: bookingTitle,
@@ -877,13 +650,22 @@ export default function LongevityScreen() {
         },
       };
 
-      if (doctorId) {
-        appointmentPayload.doctor_id = doctorId;
-      }
-
-      const { error } = await supabase
+      let insertResult = await supabase
         .from("appointments")
         .insert([appointmentPayload]);
+
+      if (
+        insertResult.error &&
+        (insertResult.error.code === "23503" ||
+          insertResult.error.message?.includes("foreign key"))
+      ) {
+        delete appointmentPayload.doctor_id;
+        insertResult = await supabase
+          .from("appointments")
+          .insert([appointmentPayload]);
+      }
+
+      const { error } = insertResult;
 
       if (error) {
         console.error("Error inserting into appointments table:", error);
@@ -914,34 +696,55 @@ export default function LongevityScreen() {
 
   const saveProfile = async (updated: LongevityProfile) => {
     setProfile(updated);
-    try {
-      await AsyncStorage.setItem(
-        "@genestac_longevity_profile",
-        JSON.stringify(updated),
-      );
-    } catch (e) {
-      console.log("Error saving longevity profile:", e);
+    let uid = currentUserId;
+    if (!uid) {
+      const { data } = await supabase.auth.getSession();
+      uid = data?.session?.user?.id || null;
+      if (uid) setCurrentUserId(uid);
     }
+    if (!uid) {
+      Alert.alert("Sign In Required", "Please sign in to save your longevity profile.");
+      return;
+    }
+    await upsertPatientLongevityProfile(uid, updated);
   };
 
   // Biomarker Test Booking & Report Upload Flow Handlers
-  const handleBookingBiomarkerSuccess = () => {
+  const handleBookingBiomarkerSuccess = async () => {
     const updated: LongevityProfile = {
       ...profile,
       hasBookedTest: true,
       lastTestBookedDate: new Date().toISOString(),
     };
-    saveProfile(updated);
+    await saveProfile(updated);
   };
 
-  const handleReportUploadSuccess = (data: {
+  const handleReportUploadSuccess = async (data: {
+    chronoAge: number;
     bioAge: number;
     paceOfAging: number;
+    mortalityScorePercent: number;
+    riskCategory: string;
     biomarkers: Record<string, number>;
     fileName?: string;
+    fileUrl?: string;
   }) => {
+    if (currentUserId) {
+      await saveLongevityBiomarkerReport(currentUserId, {
+        fileName: data.fileName,
+        fileUrl: data.fileUrl,
+        chronoAge: data.chronoAge,
+        bioAge: data.bioAge,
+        paceOfAging: data.paceOfAging,
+        mortalityScorePercent: data.mortalityScorePercent,
+        riskCategory: data.riskCategory,
+        biomarkers: data.biomarkers,
+      });
+    }
+
     const updated: LongevityProfile = {
       ...profile,
+      chronoAge: data.chronoAge,
       bioAge: data.bioAge,
       paceOfAging: data.paceOfAging,
       hasBookedTest: true,
@@ -949,7 +752,8 @@ export default function LongevityScreen() {
       biomarkersData: data.biomarkers,
       reportUploadedDate: new Date().toISOString(),
     };
-    saveProfile(updated);
+    setCalcChrono(String(data.chronoAge));
+    await saveProfile(updated);
   };
 
   const handleResetBiomarkerFlow = () => {
@@ -961,13 +765,18 @@ export default function LongevityScreen() {
         {
           text: "Reset Flow",
           style: "destructive",
-          onPress: () => {
+          onPress: async () => {
             const updated: LongevityProfile = {
               ...profile,
               hasBookedTest: false,
               hasUploadedReport: false,
+              biomarkersData: null,
+              bioAge: 0,
+              paceOfAging: 1.0,
+              lastTestBookedDate: null,
+              reportUploadedDate: null,
             };
-            saveProfile(updated);
+            await saveProfile(updated);
             Alert.alert(
               "Flow Reset",
               "Longevity assessment has been reset to the initial state."
@@ -987,54 +796,8 @@ export default function LongevityScreen() {
     return `${displayH}:${displayM} ${ampm}`;
   };
 
-  // Toggle Supplement check
-  const toggleSupplement = (key: string) => {
-    const nextDone = {
-      ...profile.supplementsDone,
-      [key]: !profile.supplementsDone[key],
-    };
-    const activeSupplements = profile.supplements || DEFAULT_SUPPLEMENTS;
-    const allChecked =
-      activeSupplements.length > 0 &&
-      activeSupplements.every((s) => nextDone[s.id]);
-    const wasAllChecked =
-      activeSupplements.length > 0 &&
-      activeSupplements.every((s) => profile.supplementsDone[s.id]);
-
-    let newStreak = profile.supplementStreak;
-    if (allChecked && !wasAllChecked) {
-      newStreak = profile.supplementStreak + 1;
-    } else if (!allChecked && wasAllChecked && newStreak > 0) {
-      newStreak = Math.max(0, profile.supplementStreak - 1);
-    }
-
-    saveProfile({
-      ...profile,
-      supplementsDone: nextDone,
-      supplementStreak: newStreak,
-    });
-  };
-
-  // Toggle individual supplement reminder on/off
-  const toggleSupplementReminder = async (id: string) => {
-    const activeList = profile.supplements || DEFAULT_SUPPLEMENTS;
-    let newStatus = false;
-    const updatedList = activeList.map((s) => {
-      if (s.id === id) {
-        newStatus = !s.reminderEnabled;
-        return { ...s, reminderEnabled: newStatus };
-      }
-      return s;
-    });
-
-    const updatedProfile = {
-      ...profile,
-      supplements: updatedList,
-    };
-    await saveProfile(updatedProfile);
-
-    // Sync notification schedules
-    const schedules: SupplementScheduleItem[] = updatedList.map((s) => ({
+  const syncSupplementSchedules = async (list: LongevitySupplement[]) => {
+    const schedules: SupplementScheduleItem[] = list.map((s) => ({
       id: s.id,
       name: s.name,
       dose: s.dose,
@@ -1044,6 +807,69 @@ export default function LongevityScreen() {
       enabled: s.reminderEnabled,
     }));
     await saveStoredSupplementSchedules(schedules);
+  };
+
+  // Toggle Supplement check (persisted in patient_longevity_supplements)
+  const toggleSupplement = async (id: string) => {
+    if (!currentUserId) return;
+    const todayStr = todayLocalDateStr();
+    const target = supplements.find((s) => s.id === id);
+    if (!target) return;
+
+    const wasDoneToday = target.completedDate === todayStr;
+    const nextDoneToday = !wasDoneToday;
+
+    const wasAllChecked =
+      supplements.length > 0 &&
+      supplements.every((s) => s.completedDate === todayStr);
+
+    const updatedSupps = supplements.map((s) =>
+      s.id === id ? { ...s, completedDate: nextDoneToday ? todayStr : null } : s
+    );
+    setSupplements(updatedSupps);
+
+    await togglePatientSupplementCompleted(currentUserId, id, nextDoneToday);
+
+    const allChecked =
+      updatedSupps.length > 0 &&
+      updatedSupps.every((s) => s.completedDate === todayStr);
+
+    let newStreak = profile.supplementStreak;
+    let nextCheckDate = profile.lastSupplementCheckDate;
+    if (allChecked && !wasAllChecked) {
+      newStreak = profile.supplementStreak + 1;
+      nextCheckDate = todayStr;
+    } else if (!allChecked && wasAllChecked && newStreak > 0) {
+      newStreak = Math.max(0, profile.supplementStreak - 1);
+    }
+
+    if (
+      newStreak !== profile.supplementStreak ||
+      nextCheckDate !== profile.lastSupplementCheckDate
+    ) {
+      await saveProfile({
+        ...profile,
+        supplementStreak: newStreak,
+        lastSupplementCheckDate: nextCheckDate,
+      });
+    }
+  };
+
+  // Toggle individual supplement reminder on/off (persisted in Supabase)
+  const toggleSupplementReminder = async (id: string) => {
+    if (!currentUserId) return;
+    let newStatus = false;
+    const updatedList = supplements.map((s) => {
+      if (s.id === id) {
+        newStatus = !s.reminderEnabled;
+        return { ...s, reminderEnabled: newStatus };
+      }
+      return s;
+    });
+
+    setSupplements(updatedList);
+    await togglePatientSupplementReminderDb(currentUserId, id, newStatus);
+    await syncSupplementSchedules(updatedList);
 
     try {
       if (newStatus) {
@@ -1062,7 +888,7 @@ export default function LongevityScreen() {
     }
   };
 
-  // Delete supplement
+  // Delete supplement (persisted in Supabase)
   const handleDeleteSupplement = (id: string, name: string) => {
     Alert.alert(
       "Remove Supplement",
@@ -1073,30 +899,15 @@ export default function LongevityScreen() {
           text: "Remove",
           style: "destructive",
           onPress: async () => {
-            const activeList = profile.supplements || DEFAULT_SUPPLEMENTS;
-            const updatedList = activeList.filter((s) => s.id !== id);
-            const nextDone = { ...profile.supplementsDone };
-            delete nextDone[id];
-
-            const updatedProfile = {
-              ...profile,
-              supplements: updatedList,
-              supplementsDone: nextDone,
-            };
-            await saveProfile(updatedProfile);
-
-            const schedules: SupplementScheduleItem[] = updatedList.map(
-              (s) => ({
-                id: s.id,
-                name: s.name,
-                dose: s.dose,
-                role: s.role,
-                hour: s.timeHour,
-                minute: s.timeMinute,
-                enabled: s.reminderEnabled,
-              }),
-            );
-            await saveStoredSupplementSchedules(schedules);
+            if (!currentUserId) return;
+            const ok = await deletePatientLongevitySupplement(currentUserId, id);
+            if (!ok) {
+              Alert.alert("Error", "Could not remove supplement from database.");
+              return;
+            }
+            const updatedList = supplements.filter((s) => s.id !== id);
+            setSupplements(updatedList);
+            await syncSupplementSchedules(updatedList);
 
             try {
               const prefs = await getNotificationPreferences();
@@ -1110,11 +921,43 @@ export default function LongevityScreen() {
     );
   };
 
+  // Load recommended starter stack from clinical_longevity_supplements into patient_longevity_supplements
+  const handleLoadStarterStack = async () => {
+    if (!currentUserId) {
+      Alert.alert("Sign In Required", "Please sign in to save supplements.");
+      return;
+    }
+    setIsLoadingStarterStack(true);
+    try {
+      const inserted = await loadStarterSupplementsToPatient(currentUserId);
+      if (inserted.length === 0) {
+        Alert.alert(
+          "No Starter Presets",
+          "Could not load clinical starter stack from database. Please ensure the Longevity SQL schema has been applied.",
+        );
+        return;
+      }
+      setSupplements(inserted);
+      await syncSupplementSchedules(inserted);
+      try {
+        const prefs = await getNotificationPreferences();
+        await syncAllNotifications(prefs);
+      } catch (_) {}
+      Alert.alert(
+        "Starter Stack Loaded",
+        `Added ${inserted.length} clinician-recommended supplements to your daily stack.`,
+      );
+    } finally {
+      setIsLoadingStarterStack(false);
+    }
+  };
+
   // Open modal for adding
   const openAddSupplementModal = (
     defaultTiming: "morning" | "afternoon" | "evening" | "bedtime" = "morning",
   ) => {
     setEditingSupplementId(null);
+    setSelectedPresetId(null);
     setSuppFormName("");
     setSuppFormDose("");
     setSuppFormRole("");
@@ -1138,6 +981,7 @@ export default function LongevityScreen() {
   // Open modal for editing
   const openEditSupplementModal = (supp: LongevitySupplement) => {
     setEditingSupplementId(supp.id);
+    setSelectedPresetId(supp.presetId || null);
     setSuppFormName(supp.name);
     setSuppFormDose(supp.dose);
     setSuppFormRole(supp.role);
@@ -1149,8 +993,9 @@ export default function LongevityScreen() {
     setShowAddSupplementModal(true);
   };
 
-  // Apply preset template
-  const applyPreset = (preset: (typeof SUPPLEMENT_PRESETS)[0]) => {
+  // Apply preset template from DB catalog
+  const applyPreset = (preset: LongevitySupplementPreset) => {
+    setSelectedPresetId(preset.id);
     setSuppFormName(preset.name);
     setSuppFormDose(preset.dose);
     setSuppFormRole(preset.role);
@@ -1160,8 +1005,12 @@ export default function LongevityScreen() {
     setSuppFormColor(preset.color);
   };
 
-  // Save (add or edit)
+  // Save (add or edit) directly in Supabase
   const handleSaveSupplement = async () => {
+    if (!currentUserId) {
+      Alert.alert("Sign In Required", "Please sign in to save your supplement stack.");
+      return;
+    }
     if (!suppFormName.trim()) {
       Alert.alert("Missing Name", "Please enter a supplement name.");
       return;
@@ -1174,60 +1023,31 @@ export default function LongevityScreen() {
       return;
     }
 
-    const activeList = profile.supplements || DEFAULT_SUPPLEMENTS;
-    let updatedList: LongevitySupplement[];
+    const savedItem = await savePatientLongevitySupplement(currentUserId, {
+      id: editingSupplementId || undefined,
+      presetId: selectedPresetId,
+      name: suppFormName.trim(),
+      dose: suppFormDose.trim(),
+      role: suppFormRole.trim() || "Cellular longevity & health optimization",
+      timing: suppFormTiming,
+      timeHour: suppFormHour,
+      timeMinute: suppFormMinute,
+      reminderEnabled: suppFormReminder,
+      color: suppFormColor,
+      isCustom: !selectedPresetId,
+    });
 
-    if (editingSupplementId) {
-      updatedList = activeList.map((s) => {
-        if (s.id === editingSupplementId) {
-          return {
-            ...s,
-            name: suppFormName.trim(),
-            dose: suppFormDose.trim(),
-            role:
-              suppFormRole.trim() || "Cellular longevity & health optimization",
-            timing: suppFormTiming,
-            timeHour: suppFormHour,
-            timeMinute: suppFormMinute,
-            reminderEnabled: suppFormReminder,
-            color: suppFormColor,
-          };
-        }
-        return s;
-      });
-    } else {
-      const newSupp: LongevitySupplement = {
-        id: `supp_${Date.now()}`,
-        name: suppFormName.trim(),
-        dose: suppFormDose.trim(),
-        role: suppFormRole.trim() || "Cellular longevity & health optimization",
-        timing: suppFormTiming,
-        timeHour: suppFormHour,
-        timeMinute: suppFormMinute,
-        reminderEnabled: suppFormReminder,
-        color: suppFormColor,
-        isCustom: true,
-      };
-      updatedList = [...activeList, newSupp];
+    if (!savedItem) {
+      Alert.alert("Save Error", "Failed to save supplement to database.");
+      return;
     }
 
-    const updatedProfile = {
-      ...profile,
-      supplements: updatedList,
-    };
-    await saveProfile(updatedProfile);
+    const updatedList = editingSupplementId
+      ? supplements.map((s) => (s.id === editingSupplementId ? savedItem : s))
+      : [...supplements, savedItem];
 
-    // Sync notification schedules
-    const schedules: SupplementScheduleItem[] = updatedList.map((s) => ({
-      id: s.id,
-      name: s.name,
-      dose: s.dose,
-      role: s.role,
-      hour: s.timeHour,
-      minute: s.timeMinute,
-      enabled: s.reminderEnabled,
-    }));
-    await saveStoredSupplementSchedules(schedules);
+    setSupplements(updatedList);
+    await syncSupplementSchedules(updatedList);
 
     try {
       if (suppFormReminder) {
@@ -1241,9 +1061,10 @@ export default function LongevityScreen() {
 
     setShowAddSupplementModal(false);
     setEditingSupplementId(null);
+    setSelectedPresetId(null);
     Alert.alert(
       editingSupplementId ? "Supplement Updated" : "Supplement Added",
-      `"${suppFormName.trim()}" is now part of your stack.${
+      `"${suppFormName.trim()}" is now saved to your stack.${
         suppFormReminder
           ? ` Daily reminder scheduled for ${formatSupplementTime(suppFormHour, suppFormMinute)}.`
           : ""
@@ -1252,8 +1073,15 @@ export default function LongevityScreen() {
   };
 
   // Recalculate Bio-Age Algorithm with Multi-Parameter Lifestyle & Clinical Weighting
-  const handleRecalculateBioAge = () => {
-    const chrono = parseFloat(calcChrono) || profile.chronoAge || 38;
+  const handleRecalculateBioAge = async () => {
+    const chrono = parseFloat(calcChrono) || profile.chronoAge;
+    if (!chrono || isNaN(chrono) || chrono < 12 || chrono > 110) {
+      Alert.alert(
+        "Age Required",
+        "Please enter your valid chronological age (12–110).",
+      );
+      return;
+    }
 
     // 1. Sleep Duration (Hours/Night)
     let sleepDelta = 0;
@@ -1365,11 +1193,9 @@ export default function LongevityScreen() {
       strengthDaysPerWeek: calcStrengthDays,
       dailyStepsRange: calcDailySteps,
       alcoholPerWeek: calcAlcohol,
-      profileHeight: userHeight,
-      profileWeight: userWeight,
     };
 
-    saveProfile(updatedProfile);
+    await saveProfile(updatedProfile);
     setShowBioModal(false);
 
     const diff = (chrono - computedBioAge).toFixed(1);
@@ -1429,7 +1255,7 @@ export default function LongevityScreen() {
         {[
           { key: "dashboard", label: "Overview", icon: "pulse-outline", flex: 0.95 },
           { key: "stack", label: "Supplement Stack", icon: "flask-outline", flex: 1.3 },
-          { key: "clinical", label: "Care & Panels", icon: "medical-outline", flex: 1.05 },
+          { key: "clinical", label: "Doctor Care", icon: "medical-outline", flex: 1.05 },
         ].map((tab) => {
           const active = activeTab === tab.key;
           return (
@@ -1468,6 +1294,14 @@ export default function LongevityScreen() {
         style={styles.contentScroll}
         contentContainerStyle={styles.scrollPadding}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[PALETTE.primary]}
+            tintColor={PALETTE.primary}
+          />
+        }
       >
         {activeTab === "dashboard" && (
           <>
@@ -1478,7 +1312,7 @@ export default function LongevityScreen() {
               paceOfAging={profile.paceOfAging}
               hasBookedTest={profile.hasBookedTest}
               hasUploadedReport={profile.hasUploadedReport}
-              biomarkersData={profile.biomarkersData}
+              biomarkersData={profile.biomarkersData || undefined}
               onBookTest={() => setShowBookBiomarkerTestModal(true)}
               onUploadReport={() => setShowUploadBiomarkerReportModal(true)}
               onRecalculateLifestyle={() => setShowBioModal(true)}
@@ -1939,11 +1773,11 @@ export default function LongevityScreen() {
         {/* TAB 2: SUPPLEMENT PROTOCOL STACK */}
         {activeTab === "stack" &&
           (() => {
-            const activeSupplements =
-              profile.supplements || DEFAULT_SUPPLEMENTS;
+            const todayStr = todayLocalDateStr();
+            const activeSupplements = supplements;
             const totalSuppCount = activeSupplements.length;
             const completedSuppCount = activeSupplements.filter(
-              (s) => !!profile.supplementsDone[s.id],
+              (s) => s.completedDate === todayStr,
             ).length;
             const completionPercentage =
               totalSuppCount > 0
@@ -2018,10 +1852,13 @@ export default function LongevityScreen() {
                     <View
                       style={[
                         styles.suppProgressBarFill,
-                        { width: `${Math.max(5, completionPercentage)}%` },
-                        completionPercentage === 100 && {
-                          backgroundColor: "#10B981",
+                        {
+                          width: `${totalSuppCount > 0 ? Math.max(5, completionPercentage) : 0}%`,
                         },
+                        completionPercentage === 100 &&
+                          totalSuppCount > 0 && {
+                            backgroundColor: "#10B981",
+                          },
                       ]}
                     />
                   </View>
@@ -2060,281 +1897,348 @@ export default function LongevityScreen() {
                   </View>
                 </View>
 
-                {/* Timing Filter Chips */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.suppFilterScroll}
-                >
-                  {(
-                    [
-                      { key: "all", label: `All (${totalSuppCount})` },
-                      {
-                        key: "morning",
-                        label: `Morning (${activeSupplements.filter((s) => s.timing === "morning").length})`,
-                      },
-                      {
-                        key: "afternoon",
-                        label: `Afternoon (${activeSupplements.filter((s) => s.timing === "afternoon").length})`,
-                      },
-                      {
-                        key: "evening",
-                        label: `Evening (${activeSupplements.filter((s) => s.timing === "evening").length})`,
-                      },
-                      {
-                        key: "bedtime",
-                        label: `Bedtime (${activeSupplements.filter((s) => s.timing === "bedtime").length})`,
-                      },
-                    ] as const
-                  ).map((tab) => {
-                    const isActive = activeSuppFilter === tab.key;
-                    return (
+                {totalSuppCount === 0 ? (
+                  <View style={styles.emptyGroupCard}>
+                    <Ionicons name="flask-outline" size={28} color="#4F46E5" />
+                    <Text
+                      style={[
+                        styles.stackTimeTitle,
+                        { textAlign: "center", marginTop: 4 },
+                      ]}
+                    >
+                      Your Supplement Stack Is Empty
+                    </Text>
+                    <Text
+                      style={[
+                        styles.emptyGroupText,
+                        { textAlign: "center", paddingHorizontal: 12 },
+                      ]}
+                    >
+                      Add supplements manually, pick from clinical presets, or
+                      load the clinician starter stack from database.
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        gap: 10,
+                        marginTop: 10,
+                        flexWrap: "wrap",
+                        justifyContent: "center",
+                      }}
+                    >
                       <TouchableOpacity
-                        key={tab.key}
-                        style={[
-                          styles.suppFilterChip,
-                          isActive && styles.suppFilterChipActive,
-                        ]}
-                        onPress={() => setActiveSuppFilter(tab.key)}
+                        style={styles.addSuppHeaderBtn}
+                        onPress={handleLoadStarterStack}
+                        disabled={isLoadingStarterStack}
                         activeOpacity={0.8}
                       >
-                        <Text
-                          style={[
-                            styles.suppFilterChipText,
-                            isActive && styles.suppFilterChipTextActive,
-                          ]}
-                        >
-                          {tab.label}
+                        {isLoadingStarterStack ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <>
+                            <Ionicons name="sparkles" size={14} color="#FFFFFF" />
+                            <Text style={styles.addSuppHeaderBtnText}>
+                              Load Starter Stack
+                            </Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.sectionAddMiniBtn}
+                        onPress={() => openAddSupplementModal("morning")}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="add" size={14} color="#4F46E5" />
+                        <Text style={styles.sectionAddMiniText}>
+                          Add Custom
                         </Text>
                       </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-
-                {/* SECTIONS BY TIMING */}
-                {TIMING_GROUPS.map((group) => {
-                  if (
-                    activeSuppFilter !== "all" &&
-                    activeSuppFilter !== group.key
-                  ) {
-                    return null;
-                  }
-
-                  const groupItems = activeSupplements.filter(
-                    (s) => s.timing === group.key,
-                  );
-
-                  return (
-                    <View key={group.key} style={styles.stackSection}>
-                      <View style={styles.stackTimeRow}>
-                        <View
-                          style={[
-                            styles.stackTimeIconCircle,
-                            { backgroundColor: group.bgLight },
-                          ]}
-                        >
-                          <Ionicons
-                            name={group.icon as any}
-                            size={16}
-                            color={group.iconColor}
-                          />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.stackTimeTitle}>
-                            {group.title}
-                          </Text>
-                          <Text style={styles.stackTimeSub}>
-                            {group.subtitle}
-                          </Text>
-                        </View>
-                        <TouchableOpacity
-                          style={styles.sectionAddMiniBtn}
-                          onPress={() => openAddSupplementModal(group.key)}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons name="add" size={14} color="#4F46E5" />
-                          <Text style={styles.sectionAddMiniText}>Add</Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      {groupItems.length === 0 ? (
-                        <TouchableOpacity
-                          style={styles.emptyGroupCard}
-                          onPress={() => openAddSupplementModal(group.key)}
-                          activeOpacity={0.7}
-                        >
-                          <Ionicons
-                            name="add-circle-outline"
-                            size={20}
-                            color="#94A3B8"
-                          />
-                          <Text style={styles.emptyGroupText}>
-                            No supplements scheduled for{" "}
-                            {group.title.toLowerCase()}.
-                          </Text>
-                          <Text style={styles.emptyGroupActionText}>
-                            Tap to set timing & notification
-                          </Text>
-                        </TouchableOpacity>
-                      ) : (
-                        groupItems.map((item) => {
-                          const checked = !!profile.supplementsDone[item.id];
-                          return (
-                            <View
-                              key={item.id}
+                    </View>
+                  </View>
+                ) : (
+                  <>
+                    {/* Timing Filter Chips */}
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.suppFilterScroll}
+                    >
+                      {(
+                        [
+                          { key: "all", label: `All (${totalSuppCount})` },
+                          {
+                            key: "morning",
+                            label: `Morning (${activeSupplements.filter((s) => s.timing === "morning").length})`,
+                          },
+                          {
+                            key: "afternoon",
+                            label: `Afternoon (${activeSupplements.filter((s) => s.timing === "afternoon").length})`,
+                          },
+                          {
+                            key: "evening",
+                            label: `Evening (${activeSupplements.filter((s) => s.timing === "evening").length})`,
+                          },
+                          {
+                            key: "bedtime",
+                            label: `Bedtime (${activeSupplements.filter((s) => s.timing === "bedtime").length})`,
+                          },
+                        ] as const
+                      ).map((tab) => {
+                        const isActive = activeSuppFilter === tab.key;
+                        return (
+                          <TouchableOpacity
+                            key={tab.key}
+                            style={[
+                              styles.suppFilterChip,
+                              isActive && styles.suppFilterChipActive,
+                            ]}
+                            onPress={() => setActiveSuppFilter(tab.key)}
+                            activeOpacity={0.8}
+                          >
+                            <Text
                               style={[
-                                styles.suppItemCard,
-                                checked && styles.suppItemCardChecked,
+                                styles.suppFilterChipText,
+                                isActive && styles.suppFilterChipTextActive,
                               ]}
                             >
-                              <TouchableOpacity
-                                style={[
-                                  styles.suppCheckbox,
-                                  checked && styles.suppCheckboxActive,
-                                ]}
-                                onPress={() => toggleSupplement(item.id)}
-                                activeOpacity={0.7}
-                              >
-                                {checked && (
-                                  <Ionicons
-                                    name="checkmark"
-                                    size={16}
-                                    color="#FFFFFF"
-                                  />
-                                )}
-                              </TouchableOpacity>
+                              {tab.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
 
-                              <TouchableOpacity
-                                style={{ flex: 1 }}
-                                onPress={() => toggleSupplement(item.id)}
-                                activeOpacity={0.7}
-                              >
+                    {/* SECTIONS BY TIMING */}
+                    {TIMING_GROUPS.map((group) => {
+                      if (
+                        activeSuppFilter !== "all" &&
+                        activeSuppFilter !== group.key
+                      ) {
+                        return null;
+                      }
+
+                      const groupItems = activeSupplements.filter(
+                        (s) => s.timing === group.key,
+                      );
+
+                      return (
+                        <View key={group.key} style={styles.stackSection}>
+                          <View style={styles.stackTimeRow}>
+                            <View
+                              style={[
+                                styles.stackTimeIconCircle,
+                                { backgroundColor: group.bgLight },
+                              ]}
+                            >
+                              <Ionicons
+                                name={group.icon as any}
+                                size={16}
+                                color={group.iconColor}
+                              />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.stackTimeTitle}>
+                                {group.title}
+                              </Text>
+                              <Text style={styles.stackTimeSub}>
+                                {group.subtitle}
+                              </Text>
+                            </View>
+                            <TouchableOpacity
+                              style={styles.sectionAddMiniBtn}
+                              onPress={() => openAddSupplementModal(group.key)}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons name="add" size={14} color="#4F46E5" />
+                              <Text style={styles.sectionAddMiniText}>Add</Text>
+                            </TouchableOpacity>
+                          </View>
+
+                          {groupItems.length === 0 ? (
+                            <TouchableOpacity
+                              style={styles.emptyGroupCard}
+                              onPress={() => openAddSupplementModal(group.key)}
+                              activeOpacity={0.7}
+                            >
+                              <Ionicons
+                                name="add-circle-outline"
+                                size={20}
+                                color="#94A3B8"
+                              />
+                              <Text style={styles.emptyGroupText}>
+                                No supplements scheduled for{" "}
+                                {group.title.toLowerCase()}.
+                              </Text>
+                              <Text style={styles.emptyGroupActionText}>
+                                Tap to set timing & notification
+                              </Text>
+                            </TouchableOpacity>
+                          ) : (
+                            groupItems.map((item) => {
+                              const checked = item.completedDate === todayStr;
+                              return (
                                 <View
-                                  style={{
-                                    flexDirection: "row",
-                                    justifyContent: "space-between",
-                                    alignItems: "flex-start",
-                                    gap: 6,
-                                  }}
+                                  key={item.id}
+                                  style={[
+                                    styles.suppItemCard,
+                                    checked && styles.suppItemCardChecked,
+                                  ]}
                                 >
-                                  <Text
-                                    style={[
-                                      styles.suppName,
-                                      checked && styles.suppTextChecked,
-                                    ]}
-                                  >
-                                    {item.name}
-                                  </Text>
-                                  <View style={styles.suppDoseBadge}>
-                                    <Text style={styles.suppDoseText}>
-                                      {item.dose}
-                                    </Text>
-                                  </View>
-                                </View>
-
-                                {item.role ? (
-                                  <Text
-                                    style={[
-                                      styles.suppRole,
-                                      checked && { color: "#065F46" },
-                                    ]}
-                                  >
-                                    {item.role}
-                                  </Text>
-                                ) : null}
-
-                                {/* Timing & Notification Reminder Badge */}
-                                <View style={styles.suppMetaBar}>
                                   <TouchableOpacity
                                     style={[
-                                      styles.suppReminderPill,
-                                      item.reminderEnabled
-                                        ? styles.suppReminderPillActive
-                                        : styles.suppReminderPillInactive,
+                                      styles.suppCheckbox,
+                                      checked && styles.suppCheckboxActive,
                                     ]}
-                                    onPress={() =>
-                                      toggleSupplementReminder(item.id)
-                                    }
+                                    onPress={() => toggleSupplement(item.id)}
                                     activeOpacity={0.7}
                                   >
-                                    <Ionicons
-                                      name={
-                                        item.reminderEnabled
-                                          ? "notifications"
-                                          : "notifications-off"
-                                      }
-                                      size={12}
-                                      color={
-                                        item.reminderEnabled
-                                          ? "#4F46E5"
-                                          : "#94A3B8"
-                                      }
-                                    />
-                                    <Text
-                                      style={[
-                                        styles.suppReminderPillText,
-                                        item.reminderEnabled
-                                          ? styles.suppReminderPillTextActive
-                                          : styles.suppReminderPillTextInactive,
-                                      ]}
-                                    >
-                                      {formatSupplementTime(
-                                        item.timeHour,
-                                        item.timeMinute,
-                                      )}
-                                      {item.reminderEnabled
-                                        ? " • Alert On"
-                                        : " • Off"}
-                                    </Text>
+                                    {checked && (
+                                      <Ionicons
+                                        name="checkmark"
+                                        size={16}
+                                        color="#FFFFFF"
+                                      />
+                                    )}
                                   </TouchableOpacity>
+
+                                  <TouchableOpacity
+                                    style={{ flex: 1 }}
+                                    onPress={() => toggleSupplement(item.id)}
+                                    activeOpacity={0.7}
+                                  >
+                                    <View
+                                      style={{
+                                        flexDirection: "row",
+                                        justifyContent: "space-between",
+                                        alignItems: "flex-start",
+                                        gap: 6,
+                                      }}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.suppName,
+                                          checked && styles.suppTextChecked,
+                                        ]}
+                                      >
+                                        {item.name}
+                                      </Text>
+                                      <View style={styles.suppDoseBadge}>
+                                        <Text style={styles.suppDoseText}>
+                                          {item.dose}
+                                        </Text>
+                                      </View>
+                                    </View>
+
+                                    {item.role ? (
+                                      <Text
+                                        style={[
+                                          styles.suppRole,
+                                          checked && { color: "#065F46" },
+                                        ]}
+                                      >
+                                        {item.role}
+                                      </Text>
+                                    ) : null}
+
+                                    {/* Timing & Notification Reminder Badge */}
+                                    <View style={styles.suppMetaBar}>
+                                      <TouchableOpacity
+                                        style={[
+                                          styles.suppReminderPill,
+                                          item.reminderEnabled
+                                            ? styles.suppReminderPillActive
+                                            : styles.suppReminderPillInactive,
+                                        ]}
+                                        onPress={() =>
+                                          toggleSupplementReminder(item.id)
+                                        }
+                                        activeOpacity={0.7}
+                                      >
+                                        <Ionicons
+                                          name={
+                                            item.reminderEnabled
+                                              ? "notifications"
+                                              : "notifications-off"
+                                          }
+                                          size={12}
+                                          color={
+                                            item.reminderEnabled
+                                              ? "#4F46E5"
+                                              : "#94A3B8"
+                                          }
+                                        />
+                                        <Text
+                                          style={[
+                                            styles.suppReminderPillText,
+                                            item.reminderEnabled
+                                              ? styles.suppReminderPillTextActive
+                                              : styles.suppReminderPillTextInactive,
+                                          ]}
+                                        >
+                                          {formatSupplementTime(
+                                            item.timeHour,
+                                            item.timeMinute,
+                                          )}
+                                          {item.reminderEnabled
+                                            ? " • Alert On"
+                                            : " • Off"}
+                                        </Text>
+                                      </TouchableOpacity>
+                                    </View>
+                                  </TouchableOpacity>
+
+                                  {/* Actions: Edit & Delete */}
+                                  <View style={styles.suppActionsColumn}>
+                                    <TouchableOpacity
+                                      style={styles.suppActionIconButton}
+                                      onPress={() =>
+                                        openEditSupplementModal(item)
+                                      }
+                                      hitSlop={{
+                                        top: 8,
+                                        bottom: 8,
+                                        left: 8,
+                                        right: 8,
+                                      }}
+                                    >
+                                      <Ionicons
+                                        name="pencil"
+                                        size={15}
+                                        color="#64748B"
+                                      />
+                                    </TouchableOpacity>
+
+                                    <TouchableOpacity
+                                      style={styles.suppActionIconButton}
+                                      onPress={() =>
+                                        handleDeleteSupplement(
+                                          item.id,
+                                          item.name,
+                                        )
+                                      }
+                                      hitSlop={{
+                                        top: 8,
+                                        bottom: 8,
+                                        left: 8,
+                                        right: 8,
+                                      }}
+                                    >
+                                      <Ionicons
+                                        name="trash-outline"
+                                        size={15}
+                                        color="#EF4444"
+                                      />
+                                    </TouchableOpacity>
+                                  </View>
                                 </View>
-                              </TouchableOpacity>
-
-                              {/* Actions: Edit & Delete */}
-                              <View style={styles.suppActionsColumn}>
-                                <TouchableOpacity
-                                  style={styles.suppActionIconButton}
-                                  onPress={() => openEditSupplementModal(item)}
-                                  hitSlop={{
-                                    top: 8,
-                                    bottom: 8,
-                                    left: 8,
-                                    right: 8,
-                                  }}
-                                >
-                                  <Ionicons
-                                    name="pencil"
-                                    size={15}
-                                    color="#64748B"
-                                  />
-                                </TouchableOpacity>
-
-                                <TouchableOpacity
-                                  style={styles.suppActionIconButton}
-                                  onPress={() =>
-                                    handleDeleteSupplement(item.id, item.name)
-                                  }
-                                  hitSlop={{
-                                    top: 8,
-                                    bottom: 8,
-                                    left: 8,
-                                    right: 8,
-                                  }}
-                                >
-                                  <Ionicons
-                                    name="trash-outline"
-                                    size={15}
-                                    color="#EF4444"
-                                  />
-                                </TouchableOpacity>
-                              </View>
-                            </View>
-                          );
-                        })
-                      )}
-                    </View>
-                  );
-                })}
+                              );
+                            })
+                          )}
+                        </View>
+                      );
+                    })}
+                  </>
+                )}
               </View>
             );
           })()}
@@ -2367,76 +2271,6 @@ export default function LongevityScreen() {
                   <Text style={styles.clinicalActionBtnText}>
                     Book Appointment
                   </Text>
-                  <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* Card 2: View Treatment Plan */}
-            <View style={styles.clinicalActionCard}>
-              <View
-                style={[
-                  styles.clinicalIconCircle,
-                  { backgroundColor: "#EEF2FF" },
-                ]}
-              >
-                <Ionicons name="document-text" size={24} color="#4F46E5" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.clinicalCardTitle}>
-                  View Treatment Plan
-                </Text>
-                <Text style={styles.clinicalCardSub}>
-                  Clinician-designed longevity programs, annual memberships,
-                  advanced biomarker testing & personalized therapy plans.
-                </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.clinicalActionBtn,
-                    { backgroundColor: "#4F46E5" },
-                  ]}
-                  onPress={() => setShowTreatmentModal(true)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.clinicalActionBtnText}>
-                    View Treatment Plan
-                  </Text>
-                  <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* Card 3: Buy Products */}
-            <View style={styles.clinicalActionCard}>
-              <View
-                style={[
-                  styles.clinicalIconCircle,
-                  { backgroundColor: "#ECFDF5" },
-                ]}
-              >
-                <Ionicons name="cart" size={24} color="#059669" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.clinicalCardTitle}>Buy Products</Text>
-                <Text style={styles.clinicalCardSub}>
-                  Explore pharmaceutical-grade NMN, NAD+ boosters, resveratrol,
-                  spermidine & cellular longevity supplements.
-                </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.clinicalActionBtn,
-                    { backgroundColor: "#059669" },
-                  ]}
-                  onPress={() =>
-                    Alert.alert(
-                      "Longevity Dispensary",
-                      "Explore pharmaceutical-grade NMN, NAD+ boosters, resveratrol, spermidine & cellular longevity supplements.",
-                      [{ text: "OK" }],
-                    )
-                  }
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.clinicalActionBtnText}>Buy Products</Text>
                   <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
@@ -3239,249 +3073,6 @@ export default function LongevityScreen() {
         </View>
       </Modal>
 
-      {/* MODAL 4: VIEW TREATMENT PLANS (LONGEVITY_SECTIONS) */}
-      <Modal
-        visible={showTreatmentModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setShowTreatmentModal(false)}
-      >
-        <View style={styles.treatmentModalOverlay}>
-          <View style={styles.treatmentModalContent}>
-            {/* Header */}
-            <View style={styles.treatmentModalHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.treatmentModalTitle}>
-                  Longevity Treatment Plans
-                </Text>
-                <Text style={styles.treatmentModalSub}>
-                  Clinician-curated annual programs & diagnostic panels
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setShowTreatmentModal(false)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                style={styles.treatmentCloseBtn}
-              >
-                <Ionicons name="close" size={22} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            {/* Search Input */}
-            <View style={styles.treatmentSearchBarRow}>
-              <Ionicons
-                name="search"
-                size={16}
-                color="#64748B"
-                style={{ marginLeft: 10 }}
-              />
-              <TextInput
-                style={styles.treatmentSearchInput}
-                placeholder="Search plans, biomarker panels, services..."
-                placeholderTextColor="#94A3B8"
-                value={treatmentSearchQuery}
-                onChangeText={setTreatmentSearchQuery}
-              />
-              {treatmentSearchQuery ? (
-                <TouchableOpacity
-                  onPress={() => setTreatmentSearchQuery("")}
-                  style={{ marginRight: 8 }}
-                >
-                  <Ionicons name="close-circle" size={16} color="#94A3B8" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
-            {/* Category Tab Pills */}
-            <View style={styles.treatmentTabPillsWrapper}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.treatmentTabPillsContainer}
-              >
-                <TouchableOpacity
-                  style={[
-                    styles.treatmentTabPill,
-                    treatmentTab === "all" && styles.treatmentTabPillActive,
-                  ]}
-                  onPress={() => setTreatmentTab("all")}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.treatmentTabPillText,
-                      treatmentTab === "all" &&
-                        styles.treatmentTabPillTextActive,
-                    ]}
-                  >
-                    All (
-                    {LONGEVITY_SECTIONS.reduce(
-                      (acc, s) => acc + s.items.length,
-                      0,
-                    )}
-                    )
-                  </Text>
-                </TouchableOpacity>
-
-                {LONGEVITY_SECTIONS.map((sec) => {
-                  const isActive = treatmentTab === sec.id;
-                  return (
-                    <TouchableOpacity
-                      key={sec.id}
-                      style={[
-                        styles.treatmentTabPill,
-                        isActive && styles.treatmentTabPillActive,
-                      ]}
-                      onPress={() => setTreatmentTab(sec.id)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.treatmentTabPillText,
-                          isActive && styles.treatmentTabPillTextActive,
-                        ]}
-                      >
-                        {sec.title.split(" ")[0]} ({sec.items.length})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* Treatment Plans List */}
-            <ScrollView
-              style={styles.treatmentListScroll}
-              contentContainerStyle={styles.treatmentListContent}
-              showsVerticalScrollIndicator={true}
-            >
-              {LONGEVITY_SECTIONS.map((section) => {
-                if (treatmentTab !== "all" && treatmentTab !== section.id)
-                  return null;
-
-                const matchingItems = section.items.filter((item) => {
-                  if (!treatmentSearchQuery.trim()) return true;
-                  const q = treatmentSearchQuery.toLowerCase();
-                  return (
-                    item.name.toLowerCase().includes(q) ||
-                    item.details.toLowerCase().includes(q) ||
-                    item.price.toLowerCase().includes(q) ||
-                    (item.frequency &&
-                      item.frequency.toLowerCase().includes(q)) ||
-                    (item.badge && item.badge.toLowerCase().includes(q))
-                  );
-                });
-
-                if (matchingItems.length === 0) return null;
-
-                return (
-                  <View key={section.id} style={styles.treatmentSectionGroup}>
-                    {/* Section Header */}
-                    <View style={styles.treatmentSectionTitleRow}>
-                      <View style={styles.treatmentSectionIconDot} />
-                      <Text style={styles.treatmentSectionTitleText}>
-                        {section.title}
-                      </Text>
-                      <View style={styles.treatmentSectionBadge}>
-                        <Text style={styles.treatmentSectionBadgeText}>
-                          {matchingItems.length} items
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.treatmentSectionSubtitleText}>
-                      {section.subtitle}
-                    </Text>
-
-                    {/* Section Item Cards */}
-                    {matchingItems.map((item) => (
-                      <View key={item.id} style={styles.treatmentCardItem}>
-                        <View style={styles.treatmentItemHeaderRow}>
-                          <Text style={styles.treatmentItemNameText}>
-                            {item.name}
-                          </Text>
-                          <View style={styles.treatmentPriceTagBadge}>
-                            <Ionicons
-                              name="pricetag"
-                              size={11}
-                              color="#FFFFFF"
-                              style={{ marginRight: 4 }}
-                            />
-                            <Text style={styles.treatmentPriceTagText}>
-                              {item.price}
-                            </Text>
-                          </View>
-                        </View>
-
-                        {(item.frequency || item.badge || item.note) && (
-                          <View style={styles.treatmentMetaTagsRow}>
-                            {item.frequency ? (
-                              <View style={styles.treatmentFreqTag}>
-                                <Ionicons
-                                  name="time-outline"
-                                  size={11}
-                                  color="#475569"
-                                />
-                                <Text style={styles.treatmentFreqTagText}>
-                                  {item.frequency}
-                                </Text>
-                              </View>
-                            ) : null}
-                            {item.badge ? (
-                              <View style={styles.treatmentBadgeTag}>
-                                <Text style={styles.treatmentBadgeTagText}>
-                                  {item.badge}
-                                </Text>
-                              </View>
-                            ) : null}
-                            {item.note ? (
-                              <View style={styles.treatmentNoteTag}>
-                                <Text style={styles.treatmentNoteTagText}>
-                                  {item.note}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </View>
-                        )}
-
-                        <View style={styles.treatmentItemDetailsBox}>
-                          <Text style={styles.treatmentItemDetailsText}>
-                            {item.details}
-                          </Text>
-                        </View>
-
-                        <TouchableOpacity
-                          style={styles.treatmentBookBtn}
-                          onPress={() => {
-                            setSelectedPlanTitle(item.name);
-                            setShowTreatmentModal(false);
-                            setShowConsultModal(true);
-                          }}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons
-                            name="calendar-outline"
-                            size={14}
-                            color="#4F46E5"
-                          />
-                          <Text style={styles.treatmentBookBtnText}>
-                            Book This Plan
-                          </Text>
-                          <Ionicons
-                            name="chevron-forward"
-                            size={14}
-                            color="#4F46E5"
-                          />
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                  </View>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
       {/* MODAL 5: BOOK APPOINTMENT / CONSULTATION */}
       <Modal
         visible={showConsultModal}
@@ -3692,8 +3283,8 @@ export default function LongevityScreen() {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.suppModalScroll}
             >
-              {/* Presets suggestions (only when adding new) */}
-              {!editingSupplementId && (
+              {/* Presets suggestions from DB (only when adding new) */}
+              {!editingSupplementId && supplementPresets.length > 0 && (
                 <View style={styles.suppPresetsSection}>
                   <Text style={styles.suppFormSectionLabel}>
                     Quick Longevity Presets
@@ -3703,9 +3294,9 @@ export default function LongevityScreen() {
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.suppPresetsScroll}
                   >
-                    {SUPPLEMENT_PRESETS.map((preset) => (
+                    {supplementPresets.map((preset) => (
                       <TouchableOpacity
-                        key={preset.name}
+                        key={preset.id}
                         style={[
                           styles.presetChip,
                           suppFormName === preset.name &&
@@ -3961,7 +3552,9 @@ export default function LongevityScreen() {
         onBookingSuccess={handleBookingBiomarkerSuccess}
         initialName={consultName}
         initialPhone={consultPhone}
-        initialAge={consultAge || String(profile.chronoAge)}
+        initialAge={
+          consultAge || (profile.chronoAge > 0 ? String(profile.chronoAge) : "")
+        }
       />
 
       {/* MODAL 7: UPLOAD BIOMARKER REPORT & PHENOAGE CALCULATION */}
@@ -3969,7 +3562,7 @@ export default function LongevityScreen() {
         visible={showUploadBiomarkerReportModal}
         onClose={() => setShowUploadBiomarkerReportModal(false)}
         chronoAge={profile.chronoAge}
-        initialBiomarkers={profile.biomarkersData}
+        initialBiomarkers={profile.biomarkersData || undefined}
         onReportSuccess={handleReportUploadSuccess}
       />
 

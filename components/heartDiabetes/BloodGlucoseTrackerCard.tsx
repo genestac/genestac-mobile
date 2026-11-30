@@ -32,43 +32,55 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
   const [selectedContext, setSelectedContext] =
     useState<GlucoseMealContext>("fasting");
   const [modalVisible, setModalVisible] = useState(false);
-  const [inputValue, setInputValue] = useState("95");
+  const [inputValue, setInputValue] = useState("");
   const [inputNotes, setInputNotes] = useState("");
   const [historyExpanded, setHistoryExpanded] = useState(false);
 
-  // Latest log & current zone evaluation
-  const latestLog = logs[0];
-  const activeReading = latestLog ? latestLog.value : 95;
-  const activeContext = latestLog ? latestLog.context : selectedContext;
-  const zoneDetails = evaluateGlucose(activeReading, activeContext);
-
-  // Calculate fasting vs post-prandial averages
+  // Separate fasting vs post-prandial logs cleanly for independent toggle views
   const fastingLogs = logs.filter((l) => l.context === "fasting");
   const postPrandialLogs = logs.filter((l) => l.context === "post_prandial");
+  const contextLogs =
+    selectedContext === "fasting"
+      ? fastingLogs
+      : selectedContext === "post_prandial"
+      ? postPrandialLogs
+      : logs.filter((l) => l.context === selectedContext);
+
+  // Latest log & zone evaluation scoped strictly to selectedContext
+  const latestLog = contextLogs[0] || null;
+  const activeReading = latestLog ? latestLog.value : null;
+  const activeContext = selectedContext;
+  const isFastingSelected = selectedContext === "fasting";
+  const selectedLabel = isFastingSelected ? "Fasting" : "Post-Prandial";
+  const zoneDetails =
+    activeReading !== null
+      ? evaluateGlucose(activeReading, activeContext)
+      : null;
 
   const avgFasting = fastingLogs.length
     ? Math.round(
         fastingLogs.reduce((acc, curr) => acc + curr.value, 0) /
           fastingLogs.length
       )
-    : 94;
+    : null;
 
   const avgPostPrandial = postPrandialLogs.length
     ? Math.round(
         postPrandialLogs.reduce((acc, curr) => acc + curr.value, 0) /
           postPrandialLogs.length
       )
-    : 134;
+    : null;
 
   const handleOpenLogModal = (ctx: GlucoseMealContext) => {
     setSelectedContext(ctx);
-    setInputValue(ctx === "fasting" ? "95" : "135");
+    setInputValue("");
     setInputNotes("");
     setModalVisible(true);
   };
 
   const handleAdjustValue = (delta: number) => {
-    const curr = parseInt(inputValue, 10) || 95;
+    const base = selectedContext === "fasting" ? 95 : 135;
+    const curr = parseInt(inputValue, 10) || base;
     const next = Math.max(40, Math.min(450, curr + delta));
     setInputValue(next.toString());
   };
@@ -133,7 +145,7 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
           activeOpacity={0.8}
         >
           <Ionicons name="add" size={16} color="#FFFFFF" />
-          <Text style={styles.quickAddText}>Log Sugar</Text>
+          <Text style={styles.quickAddText}>Log {selectedLabel}</Text>
         </TouchableOpacity>
       </View>
 
@@ -208,109 +220,145 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
       </View>
 
       {/* HERO VALUE & ZONE INDICATOR */}
-      <View
-        style={[
-          styles.heroZoneCard,
-          { backgroundColor: zoneDetails.bgTint, borderColor: zoneDetails.color + "40" },
-        ]}
-      >
-        <View style={styles.heroMainRow}>
-          <View>
-            <Text style={styles.readingLabel}>
-              Latest {activeContext === "fasting" ? "Fasting" : "Post-Meal"} Reading
-            </Text>
-            <View style={styles.readingValueRow}>
-              <Text style={[styles.readingValue, { color: zoneDetails.color }]}>
-                {activeReading}
+      {latestLog && zoneDetails && activeReading !== null ? (
+        <View
+          style={[
+            styles.heroZoneCard,
+            { backgroundColor: zoneDetails.bgTint, borderColor: zoneDetails.color + "40" },
+          ]}
+        >
+          <View style={styles.heroMainRow}>
+            <View>
+              <Text style={styles.readingLabel}>
+                Latest {selectedLabel} Reading
               </Text>
-              <Text style={styles.readingUnit}>mg/dL</Text>
+              <View style={styles.readingValueRow}>
+                <Text style={[styles.readingValue, { color: zoneDetails.color }]}>
+                  {activeReading}
+                </Text>
+                <Text style={styles.readingUnit}>mg/dL</Text>
+              </View>
+            </View>
+
+            {/* COLOR-CODED BADGE: Green (In Range), Amber (Elevated), Red (High) */}
+            <View
+              style={[
+                styles.zonePillBadge,
+                { backgroundColor: zoneDetails.color },
+              ]}
+            >
+              <Ionicons
+                name={
+                  zoneDetails.zone === "normal"
+                    ? "checkmark-circle"
+                    : zoneDetails.zone === "elevated"
+                    ? "alert-circle"
+                    : "warning"
+                }
+                size={13}
+                color="#FFFFFF"
+              />
+              <Text style={styles.zonePillText}>{zoneDetails.label}</Text>
             </View>
           </View>
 
-          {/* COLOR-CODED BADGE: Green (In Range), Amber (Elevated), Red (High) */}
-          <View
-            style={[
-              styles.zonePillBadge,
-              { backgroundColor: zoneDetails.color },
-            ]}
-          >
-            <Ionicons
-              name={
-                zoneDetails.zone === "normal"
-                  ? "checkmark-circle"
-                  : zoneDetails.zone === "elevated"
-                  ? "alert-circle"
-                  : "warning"
-              }
-              size={13}
-              color="#FFFFFF"
-            />
-            <Text style={styles.zonePillText}>{zoneDetails.label}</Text>
+          {/* 3-ZONE RANGE SPECTRUM BAR */}
+          <View style={styles.spectrumBarContainer}>
+            <View style={styles.spectrumLabelsRow}>
+              <Text style={styles.spectrumLabelLeft}>Target Range</Text>
+              <Text style={styles.spectrumLabelRight}>
+                {zoneDetails.targetDescription}
+              </Text>
+            </View>
+
+            <View style={styles.spectrumTrack}>
+              <View style={[styles.spectrumSegment, styles.segmentGreen]} />
+              <View style={[styles.spectrumSegment, styles.segmentAmber]} />
+              <View style={[styles.spectrumSegment, styles.segmentRed]} />
+            </View>
+
+            <View style={styles.spectrumTicksRow}>
+              <Text style={styles.spectrumTick}>70</Text>
+              <Text style={styles.spectrumTick}>
+                {activeContext === "fasting" ? "99" : "140"}
+              </Text>
+              <Text style={styles.spectrumTick}>
+                {activeContext === "fasting" ? "125" : "199"}
+              </Text>
+              <Text style={styles.spectrumTick}>200+</Text>
+            </View>
           </View>
+
+          <Text style={styles.zoneAdviceText}>💡 {zoneDetails.advice}</Text>
         </View>
-
-        {/* 3-ZONE RANGE SPECTRUM BAR */}
-        <View style={styles.spectrumBarContainer}>
-          <View style={styles.spectrumLabelsRow}>
-            <Text style={styles.spectrumLabelLeft}>Target Range</Text>
-            <Text style={styles.spectrumLabelRight}>
-              {zoneDetails.targetDescription}
-            </Text>
-          </View>
-
-          <View style={styles.spectrumTrack}>
-            <View style={[styles.spectrumSegment, styles.segmentGreen]} />
-            <View style={[styles.spectrumSegment, styles.segmentAmber]} />
-            <View style={[styles.spectrumSegment, styles.segmentRed]} />
-          </View>
-
-          <View style={styles.spectrumTicksRow}>
-            <Text style={styles.spectrumTick}>70</Text>
-            <Text style={styles.spectrumTick}>
-              {activeContext === "fasting" ? "99" : "140"}
-            </Text>
-            <Text style={styles.spectrumTick}>
-              {activeContext === "fasting" ? "125" : "199"}
-            </Text>
-            <Text style={styles.spectrumTick}>200+</Text>
-          </View>
+      ) : (
+        <View style={styles.emptyHeroCard}>
+          <Ionicons name="water-outline" size={24} color="#E11D48" />
+          <Text style={styles.emptyHeroTitle}>
+            No {selectedLabel} Readings Logged Yet
+          </Text>
+          <Text style={styles.emptyHeroSub}>
+            {isFastingSelected
+              ? 'Tap "Log Fasting" above to record your morning fasting blood sugar.'
+              : 'Tap "Log Post-Prandial" above to record your 2-hour post-meal blood sugar.'}
+          </Text>
         </View>
+      )}
 
-        <Text style={styles.zoneAdviceText}>💡 {zoneDetails.advice}</Text>
-      </View>
-
-      {/* AVERAGES & QUICK STATS */}
+      {/* AVERAGES & QUICK STATS (Tap either card to toggle Fasting vs Post-Prandial) */}
       <View style={styles.statsDualRow}>
-        <View style={styles.statBox}>
+        <TouchableOpacity
+          style={[
+            styles.statBox,
+            isFastingSelected && styles.statBoxActiveFasting,
+          ]}
+          onPress={() => setSelectedContext("fasting")}
+          activeOpacity={0.75}
+        >
           <View style={styles.statBoxHeader}>
             <Ionicons name="sunny" size={13} color="#059669" />
-            <Text style={styles.statBoxTitle}>Avg Fasting</Text>
+            <Text style={styles.statBoxTitle}>
+              Avg Fasting ({fastingLogs.length})
+            </Text>
           </View>
           <View style={styles.statValRow}>
             <Text style={[styles.statValNumber, { color: "#059669" }]}>
-              {avgFasting}
+              {avgFasting !== null ? avgFasting : "—"}
             </Text>
-            <Text style={styles.statValUnit}>mg/dL</Text>
+            {avgFasting !== null && (
+              <Text style={styles.statValUnit}>mg/dL</Text>
+            )}
           </View>
           <Text style={styles.statBoxSub}>Target: 70–99</Text>
-        </View>
+        </TouchableOpacity>
 
-        <View style={styles.statBox}>
+        <TouchableOpacity
+          style={[
+            styles.statBox,
+            !isFastingSelected && styles.statBoxActivePostPrandial,
+          ]}
+          onPress={() => setSelectedContext("post_prandial")}
+          activeOpacity={0.75}
+        >
           <View style={styles.statBoxHeader}>
             <Ionicons name="restaurant" size={13} color="#2563EB" />
-            <Text style={styles.statBoxTitle}>Avg Post-Meal</Text>
+            <Text style={styles.statBoxTitle}>
+              Avg Post-Prandial ({postPrandialLogs.length})
+            </Text>
           </View>
           <View style={styles.statValRow}>
             <Text style={[styles.statValNumber, { color: "#2563EB" }]}>
-              {avgPostPrandial}
+              {avgPostPrandial !== null ? avgPostPrandial : "—"}
             </Text>
-            <Text style={styles.statValUnit}>mg/dL</Text>
+            {avgPostPrandial !== null && (
+              <Text style={styles.statValUnit}>mg/dL</Text>
+            )}
           </View>
           <Text style={styles.statBoxSub}>Target: &lt;140</Text>
-        </View>
+        </TouchableOpacity>
       </View>
 
-      {/* LOG HISTORY ACCORDION */}
+      {/* LOG HISTORY ACCORDION (Filtered by selectedContext) */}
       <TouchableOpacity
         style={styles.historyToggleRow}
         onPress={() => setHistoryExpanded(!historyExpanded)}
@@ -319,7 +367,7 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
         <View style={styles.historyToggleLeft}>
           <Ionicons name="time-outline" size={15} color="#64748B" />
           <Text style={styles.historyToggleTitle}>
-            Recent Glucose Readings ({logs.length})
+            Recent {selectedLabel} Readings ({contextLogs.length})
           </Text>
         </View>
         <Ionicons
@@ -331,66 +379,74 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
 
       {historyExpanded && (
         <View style={styles.historyList}>
-          {logs.slice(0, 6).map((item) => {
-            const ev = evaluateGlucose(item.value, item.context);
-            return (
-              <View key={item.id} style={styles.historyItemRow}>
-                <View style={styles.historyItemLeft}>
-                  <View
-                    style={[
-                      styles.historyContextTag,
-                      item.context === "fasting"
-                        ? styles.historyTagFasting
-                        : styles.historyTagPostPrandial,
-                    ]}
-                  >
-                    <Text
+          {contextLogs.length === 0 ? (
+            <View style={styles.historyEmptyRow}>
+              <Text style={styles.historyEmptyText}>
+                No {selectedLabel.toLowerCase()} readings logged yet.
+              </Text>
+            </View>
+          ) : (
+            contextLogs.slice(0, 6).map((item) => {
+              const ev = evaluateGlucose(item.value, item.context);
+              return (
+                <View key={item.id} style={styles.historyItemRow}>
+                  <View style={styles.historyItemLeft}>
+                    <View
                       style={[
-                        styles.historyContextTagText,
-                        {
-                          color:
-                            item.context === "fasting" ? "#D97706" : "#2563EB",
-                        },
+                        styles.historyContextTag,
+                        item.context === "fasting"
+                          ? styles.historyTagFasting
+                          : styles.historyTagPostPrandial,
                       ]}
                     >
-                      {item.context === "fasting" ? "Fasting" : "Post-Meal"}
-                    </Text>
-                  </View>
-                  <View>
-                    <Text style={styles.historyTimestamp}>
-                      {formatLogTime(item.timestamp)}
-                    </Text>
-                    {item.notes ? (
-                      <Text style={styles.historyNotes} numberOfLines={1}>
-                        {item.notes}
+                      <Text
+                        style={[
+                          styles.historyContextTagText,
+                          {
+                            color:
+                              item.context === "fasting" ? "#D97706" : "#2563EB",
+                          },
+                        ]}
+                      >
+                        {item.context === "fasting" ? "Fasting" : "Post-Prandial"}
                       </Text>
-                    ) : null}
+                    </View>
+                    <View>
+                      <Text style={styles.historyTimestamp}>
+                        {formatLogTime(item.timestamp)}
+                      </Text>
+                      {item.notes ? (
+                        <Text style={styles.historyNotes} numberOfLines={1}>
+                          {item.notes}
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
 
-                <View style={styles.historyItemRight}>
-                  <Text style={[styles.historyValue, { color: ev.color }]}>
-                    {item.value}{" "}
-                    <Text style={styles.historyValueUnit}>mg/dL</Text>
-                  </Text>
-                  <View
-                    style={[styles.smallZoneBadge, { backgroundColor: ev.color }]}
-                  >
-                    <Text style={styles.smallZoneBadgeText}>{ev.label}</Text>
-                  </View>
-                  {onDeleteLog && (
-                    <TouchableOpacity
-                      onPress={() => onDeleteLog(item.id)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      style={{ marginLeft: 6 }}
+                  <View style={styles.historyItemRight}>
+                    <Text style={[styles.historyValue, { color: ev.color }]}>
+                      {item.value}{" "}
+                      <Text style={styles.historyValueUnit}>mg/dL</Text>
+                    </Text>
+                    <View
+                      style={[styles.smallZoneBadge, { backgroundColor: ev.color }]}
                     >
-                      <Ionicons name="trash-outline" size={14} color="#94A3B8" />
-                    </TouchableOpacity>
-                  )}
+                      <Text style={styles.smallZoneBadgeText}>{ev.label}</Text>
+                    </View>
+                    {onDeleteLog && (
+                      <TouchableOpacity
+                        onPress={() => onDeleteLog(item.id)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={{ marginLeft: 6 }}
+                      >
+                        <Ionicons name="trash-outline" size={14} color="#94A3B8" />
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
-              </View>
-            );
-          })}
+              );
+            })
+          )}
         </View>
       )}
 
@@ -425,10 +481,7 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
                   selectedContext === "fasting" &&
                     styles.modalContextPillActive,
                 ]}
-                onPress={() => {
-                  setSelectedContext("fasting");
-                  setInputValue("95");
-                }}
+                onPress={() => setSelectedContext("fasting")}
               >
                 <Text
                   style={[
@@ -447,10 +500,7 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
                   selectedContext === "post_prandial" &&
                     styles.modalContextPillActive,
                 ]}
-                onPress={() => {
-                  setSelectedContext("post_prandial");
-                  setInputValue("135");
-                }}
+                onPress={() => setSelectedContext("post_prandial")}
               >
                 <Text
                   style={[
@@ -459,7 +509,7 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
                       styles.modalContextPillTextActive,
                   ]}
                 >
-                  🍽️ Post-Meal (2h)
+                  🍽️ Post-Prandial (2h)
                 </Text>
               </TouchableOpacity>
             </View>
@@ -487,6 +537,8 @@ export const BloodGlucoseTrackerCard: React.FC<BloodGlucoseTrackerCardProps> = (
                 value={inputValue}
                 onChangeText={setInputValue}
                 keyboardType="numeric"
+                placeholder={selectedContext === "fasting" ? "95" : "135"}
+                placeholderTextColor="#94A3B8"
                 maxLength={3}
               />
 
@@ -816,6 +868,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
+  statBoxActiveFasting: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#10B981",
+  },
+  statBoxActivePostPrandial: {
+    backgroundColor: "#EFF6FF",
+    borderColor: "#3B82F6",
+  },
   statBoxHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -867,6 +927,17 @@ const styles = StyleSheet.create({
   historyList: {
     marginTop: 6,
     gap: 8,
+  },
+  historyEmptyRow: {
+    backgroundColor: "#F8FAFC",
+    padding: 12,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  historyEmptyText: {
+    fontSize: 12,
+    color: "#64748B",
+    fontWeight: "500",
   },
   historyItemRow: {
     flexDirection: "row",
@@ -1102,5 +1173,27 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: "#FFFFFF",
+  },
+  emptyHeroCard: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    padding: 18,
+    alignItems: "center",
+    marginBottom: 12,
+    gap: 6,
+  },
+  emptyHeroTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#0F172A",
+    textAlign: "center",
+  },
+  emptyHeroSub: {
+    fontSize: 12,
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 17,
   },
 });

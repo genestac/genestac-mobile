@@ -2,16 +2,17 @@
 // Comprehensive Hair Treatment & Restoration Specialty Hub
 // Photo Progression Journal (Before/After Slider & Ghost Camera), Norwood/Ludwig Assessment, Daily Protocol & Shedding Log
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  RefreshControl,
   Alert,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import TopNavbar from "@/components/dashboard/TopNavbar";
 import { CategoryCards } from "@/components/CategoryCards";
@@ -28,49 +29,158 @@ import {
   HairStageAssessment,
   SheddingLog,
   calculateTreatmentDays,
+  PatientHairPlan,
+  fetchActivePatientHairPlan,
+  fetchPatientHairPlanHistory,
+  upsertPatientHairPlan,
+  deletePatientHairPlan,
+  clearPatientHairPlanLocalStorage,
+  fetchClinicalHairProtocolsFromDb,
+  fetchClinicalHairTreatmentPlansFromDb,
+  getAllClinicalHairProtocols,
+  getHairProtocolByClinicalId,
+  getDailyProtocolForHairType,
+  getChecklistForHair,
 } from "@/lib/hairTreatment";
 
 import { HairProgressionPhotoJournalCard } from "@/components/hairTreatment/HairProgressionPhotoJournalCard";
 import { NorwoodLudwigAssessmentCard } from "@/components/hairTreatment/NorwoodLudwigAssessmentCard";
 import { DailyRegrowthProtocolCard } from "@/components/hairTreatment/DailyRegrowthProtocolCard";
 import { HairSheddingDensityLogCard } from "@/components/hairTreatment/HairSheddingDensityLogCard";
+import { HairPlanIntakeCard } from "@/components/hairTreatment/HairPlanIntakeCard";
+import { HairPlanHistoryCard } from "@/components/hairTreatment/HairPlanHistoryCard";
 
-const HAIR_TREATMENT_PLANS = [
-  "Hair-loss assessment",
-  "AI scalp analysis",
-  "Medical hair restoration",
-  "Hair PRP & PRF therapy",
-  "Transplant consultation (FUE)",
-  "Nutrition and hormonal evaluation",
-];
-
-type ActiveTab = "all" | "journal" | "stage" | "protocol" | "shedding" | "plans";
+type ActiveTab = "all" | "journal" | "stage" | "protocol" | "shedding" | "plans" | "history";
 
 export default function HairTreatmentScreen() {
   const [profile, setProfile] = useState<HairTreatmentProfile>(DEFAULT_HAIR_PROFILE);
   const [activeTab, setActiveTab] = useState<ActiveTab>("all");
   const [isUserPrimaryGoal, setIsUserPrimaryGoal] = useState<boolean>(false);
+  const [patientHairPlan, setPatientHairPlan] = useState<PatientHairPlan | null>(null);
+  const [historyPlans, setHistoryPlans] = useState<PatientHairPlan[]>([]);
+  const [treatmentPlans, setTreatmentPlans] = useState<string[]>(() => {
+    const cached = getAllClinicalHairProtocols();
+    return cached.length > 0 ? cached.map((p) => p.meta.type) : [];
+  });
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+
   const goalInfo = getPrimaryGoalInfo("Hair Treatment");
+
+  const syncHairPlanFromDb = useCallback(async (uid: string) => {
+    await clearPatientHairPlanLocalStorage(uid);
+    const [plan, history] = await Promise.all([
+      fetchActivePatientHairPlan(uid),
+      fetchPatientHairPlanHistory(uid),
+    ]);
+    setPatientHairPlan(plan);
+    setHistoryPlans(history);
+
+    if (plan?.status === "approved" && plan.assigned_protocol) {
+      const prescribedItems =
+        plan.daily_protocol && plan.daily_protocol.length > 0
+          ? plan.daily_protocol
+          : getDailyProtocolForHairType(plan.assigned_protocol);
+      setProfile((prev) => ({
+        ...prev,
+        dailyProtocol: {
+          ...prev.dailyProtocol,
+          todayItems: prescribedItems,
+        },
+      }));
+    } else {
+      setProfile((prev) => ({
+        ...prev,
+        dailyProtocol: {
+          ...prev.dailyProtocol,
+          todayItems: [],
+        },
+      }));
+    }
+  }, []);
 
   useEffect(() => {
     async function init() {
+      const protocolsDb = await fetchClinicalHairProtocolsFromDb();
+      const dbPlanNames = Object.keys(protocolsDb);
+      if (dbPlanNames.length > 0) {
+        setTreatmentPlans(dbPlanNames);
+      } else {
+        const livePlans = await fetchClinicalHairTreatmentPlansFromDb();
+        if (livePlans.length > 0) {
+          setTreatmentPlans(livePlans);
+        }
+      }
+
       const data = await loadHairProfile();
       setProfile(data);
 
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (session?.user) {
-        const goal = await fetchUserPrimaryGoal(session.user.id);
-        const isGoal =
-          !!goal &&
-          (goal.toLowerCase().includes("hair") ||
-            goal.toLowerCase().includes("hai"));
-        setIsUserPrimaryGoal(isGoal);
+      const uid = session?.user?.id || null;
+      setCurrentUserId(uid);
+
+      if (!uid) {
+        await clearPatientHairPlanLocalStorage();
+        setPatientHairPlan(null);
+        setHistoryPlans([]);
+        return;
       }
+
+      const goal = await fetchUserPrimaryGoal(uid);
+      const isGoal =
+        !!goal &&
+        (goal.toLowerCase().includes("hair") ||
+          goal.toLowerCase().includes("hai"));
+      setIsUserPrimaryGoal(isGoal);
+
+      await syncHairPlanFromDb(uid);
     }
     init();
-  }, []);
+  }, [syncHairPlanFromDb]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (currentUserId) {
+        syncHairPlanFromDb(currentUserId).catch(() => {});
+      }
+    }, [currentUserId, syncHairPlanFromDb])
+  );
+
+  const ensureAuthenticatedUser = async (): Promise<string | null> => {
+    if (currentUserId) return currentUserId;
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const uid = session?.user?.id || null;
+    if (uid) {
+      setCurrentUserId(uid);
+      return uid;
+    }
+    Alert.alert("Sign In Required", "Please sign in to save your clinical hair plan.");
+    return null;
+  };
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const protocolsDb = await fetchClinicalHairProtocolsFromDb();
+      const dbPlanNames = Object.keys(protocolsDb);
+      if (dbPlanNames.length > 0) {
+        setTreatmentPlans(dbPlanNames);
+      }
+
+      const uid = currentUserId;
+      if (uid) {
+        await syncHairPlanFromDb(uid);
+      }
+    } catch (err) {
+      console.warn("onRefresh error in hair treatment:", err);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [currentUserId, syncHairPlanFromDb]);
 
   // Update & persist helper
   const updateProfile = (
@@ -110,6 +220,15 @@ export default function HairTreatmentScreen() {
       stageHistory: [...prev.stageHistory, newAssessment],
       lastUpdatedDate: new Date().toISOString(),
     }));
+
+    const uid = currentUserId;
+    if (uid && patientHairPlan) {
+      upsertPatientHairPlan({
+        ...patientHairPlan,
+        norwood_ludwig_stage: newAssessment.selectedStage,
+        hair_loss_pattern: newAssessment.pattern,
+      }).then((saved) => setPatientHairPlan(saved));
+    }
   };
 
   // 3. Daily Protocol Handlers
@@ -144,6 +263,14 @@ export default function HairTreatmentScreen() {
       },
       lastUpdatedDate: new Date().toISOString(),
     }));
+
+    const uid = currentUserId;
+    if (uid && patientHairPlan && patientHairPlan.status === "approved") {
+      upsertPatientHairPlan({
+        ...patientHairPlan,
+        daily_protocol: updatedItems,
+      }).then((saved) => setPatientHairPlan(saved));
+    }
   };
 
   // 4. Shedding Log Handlers
@@ -155,8 +282,114 @@ export default function HairTreatmentScreen() {
     }));
   };
 
+  // 5. Clinical Protocol Intake & Status Handlers
+  const handleSelectProgramAndBook = async (programName: string, protocolId: string) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const matched = getHairProtocolByClinicalId(protocolId);
+    const actualProtoName = matched?.meta.type || programName;
+
+    const newPlan: Partial<PatientHairPlan> & { user_id: string; program_name: string } = {
+      user_id: uid,
+      program_name: actualProtoName,
+      status: "pending",
+      assigned_protocol: actualProtoName,
+      current_day: 1,
+      daily_protocol: getDailyProtocolForHairType(actualProtoName),
+      checklists: getChecklistForHair(actualProtoName),
+    };
+
+    const saved = await upsertPatientHairPlan(newPlan);
+    setPatientHairPlan(saved);
+
+    Alert.alert(
+      "Program Selected Successfully",
+      "Our team will contact you soon."
+    );
+  };
+
+  const handleResetPlanState = async () => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    await deletePatientHairPlan(uid);
+    setPatientHairPlan(null);
+    setProfile((prev) => ({
+      ...prev,
+      dailyProtocol: {
+        ...prev.dailyProtocol,
+        todayItems: [],
+      },
+    }));
+    const history = await fetchPatientHairPlanHistory(uid);
+    setHistoryPlans(history);
+  };
+
+  const handleCompletePlan = async () => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const protocolName = patientHairPlan?.assigned_protocol || "Medical Hair Restoration";
+
+    await upsertPatientHairPlan({
+      id: patientHairPlan?.id,
+      user_id: uid,
+      program_name: patientHairPlan?.program_name || protocolName,
+      assigned_protocol: protocolName,
+      status: "completed",
+      current_day: daysElapsed,
+      norwood_ludwig_stage: profile.currentStageAssessment.selectedStage,
+      doctor_notes: patientHairPlan?.doctor_notes || "Clinical hair restoration program successfully completed.",
+      daily_protocol: patientHairPlan?.daily_protocol || getDailyProtocolForHairType(protocolName),
+      checklists: patientHairPlan?.checklists || getChecklistForHair(protocolName),
+      treatment_start_date: patientHairPlan?.treatment_start_date || profile.treatmentStartDate.split("T")[0],
+    });
+
+    setPatientHairPlan(null);
+    const history = await fetchPatientHairPlanHistory(uid);
+    setHistoryPlans(history);
+
+    Alert.alert(
+      "Program Completed 🎉",
+      "Your hair restoration protocol has been marked completed and saved to Treatment History."
+    );
+  };
+
+  const handleToggleChecklist = (id: string) => {
+    if (!patientHairPlan) return;
+    const currentChecklists = patientHairPlan.checklists || getChecklistForHair(patientHairPlan.assigned_protocol || "");
+    const updated = currentChecklists.map((c) =>
+      c.id === id ? { ...c, completed: !c.completed } : c
+    );
+
+    const uid = currentUserId;
+    if (uid) {
+      upsertPatientHairPlan({
+        ...patientHairPlan,
+        checklists: updated,
+      }).then((saved) => setPatientHairPlan(saved));
+    }
+  };
+
+  // Check if hair program exists in DB and is doctor-approved
+  const isProgramApproved = patientHairPlan?.status === "approved";
+
+  // If plan is not approved, ensure activeTab does not get stuck on an approved-only tab
+  useEffect(() => {
+    if (
+      !isProgramApproved &&
+      ["protocol", "journal", "stage", "shedding"].includes(activeTab)
+    ) {
+      setActiveTab("all");
+    }
+  }, [isProgramApproved, activeTab]);
+
   // Calculated stats
-  const daysElapsed = calculateTreatmentDays(profile.treatmentStartDate);
+  const daysElapsed = calculateTreatmentDays(
+    patientHairPlan?.treatment_start_date ||
+      (profile.dailyProtocol.todayItems.length > 0 ? profile.treatmentStartDate : null)
+  );
   const completedProtocolCount = profile.dailyProtocol.todayItems.filter(
     (i) => i.completed
   ).length;
@@ -186,12 +419,23 @@ export default function HairTreatmentScreen() {
           )}
 
           <View style={styles.headerTitleWrap}>
-            <Text style={styles.headerCategoryTitle}>Hair Restoration Hub</Text>
+            <Text style={styles.headerCategoryTitle}>Hair Treatment</Text>
             <Text style={styles.headerSubtitle}>
               Trichology & Follicle Longevity OS
             </Text>
           </View>
         </View>
+
+        {isUserPrimaryGoal && (
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => router.push("/(app)/dashboard/profile")}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="person-outline" size={16} color="#EC4899" />
+            <Text style={[styles.backButtonText, { color: "#EC4899" }]}>Profile</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* ── HORIZONTAL CATEGORY FILTER TABS ── */}
@@ -221,97 +465,101 @@ export default function HairTreatmentScreen() {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.tabChip,
-              activeTab === "journal" && styles.tabChipActive,
-            ]}
-            onPress={() => setActiveTab("journal")}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="images-outline"
-              size={13}
-              color={activeTab === "journal" ? "#FFFFFF" : "#64748B"}
-            />
-            <Text
-              style={[
-                styles.tabChipText,
-                activeTab === "journal" && styles.tabChipTextActive,
-              ]}
-            >
-              Photo Journal
-            </Text>
-          </TouchableOpacity>
+          {isProgramApproved && (
+            <>
+              <TouchableOpacity
+                style={[
+                  styles.tabChip,
+                  activeTab === "protocol" && styles.tabChipActive,
+                ]}
+                onPress={() => setActiveTab("protocol")}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name="checkbox-outline"
+                  size={13}
+                  color={activeTab === "protocol" ? "#FFFFFF" : "#64748B"}
+                />
+                <Text
+                  style={[
+                    styles.tabChipText,
+                    activeTab === "protocol" && styles.tabChipTextActive,
+                  ]}
+                >
+                  Clinical Protocol
+                </Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.tabChip,
-              activeTab === "stage" && styles.tabChipActive,
-            ]}
-            onPress={() => setActiveTab("stage")}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="git-network-outline"
-              size={13}
-              color={activeTab === "stage" ? "#FFFFFF" : "#64748B"}
-            />
-            <Text
-              style={[
-                styles.tabChipText,
-                activeTab === "stage" && styles.tabChipTextActive,
-              ]}
-            >
-              Norwood / Ludwig
-            </Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.tabChip,
+                  activeTab === "journal" && styles.tabChipActive,
+                ]}
+                onPress={() => setActiveTab("journal")}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name="images-outline"
+                  size={13}
+                  color={activeTab === "journal" ? "#FFFFFF" : "#64748B"}
+                />
+                <Text
+                  style={[
+                    styles.tabChipText,
+                    activeTab === "journal" && styles.tabChipTextActive,
+                  ]}
+                >
+                  Photo Journal
+                </Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.tabChip,
-              activeTab === "protocol" && styles.tabChipActive,
-            ]}
-            onPress={() => setActiveTab("protocol")}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="checkbox-outline"
-              size={13}
-              color={activeTab === "protocol" ? "#FFFFFF" : "#64748B"}
-            />
-            <Text
-              style={[
-                styles.tabChipText,
-                activeTab === "protocol" && styles.tabChipTextActive,
-              ]}
-            >
-              Daily Protocol
-            </Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.tabChip,
+                  activeTab === "stage" && styles.tabChipActive,
+                ]}
+                onPress={() => setActiveTab("stage")}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name="git-network-outline"
+                  size={13}
+                  color={activeTab === "stage" ? "#FFFFFF" : "#64748B"}
+                />
+                <Text
+                  style={[
+                    styles.tabChipText,
+                    activeTab === "stage" && styles.tabChipTextActive,
+                  ]}
+                >
+                  Norwood / Ludwig
+                </Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.tabChip,
-              activeTab === "shedding" && styles.tabChipActive,
-            ]}
-            onPress={() => setActiveTab("shedding")}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="analytics-outline"
-              size={13}
-              color={activeTab === "shedding" ? "#FFFFFF" : "#64748B"}
-            />
-            <Text
-              style={[
-                styles.tabChipText,
-                activeTab === "shedding" && styles.tabChipTextActive,
-              ]}
-            >
-              Shedding Log
-            </Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.tabChip,
+                  activeTab === "shedding" && styles.tabChipActive,
+                ]}
+                onPress={() => setActiveTab("shedding")}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name="analytics-outline"
+                  size={13}
+                  color={activeTab === "shedding" ? "#FFFFFF" : "#64748B"}
+                />
+                <Text
+                  style={[
+                    styles.tabChipText,
+                    activeTab === "shedding" && styles.tabChipTextActive,
+                  ]}
+                >
+                  Shedding Log
+                </Text>
+              </TouchableOpacity>
+            </>
+          )}
 
           <TouchableOpacity
             style={[
@@ -332,7 +580,30 @@ export default function HairTreatmentScreen() {
                 activeTab === "plans" && styles.tabChipTextActive,
               ]}
             >
-              Doctor & Shop
+              Doctor Care
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.tabChip,
+              activeTab === "history" && styles.tabChipActive,
+            ]}
+            onPress={() => setActiveTab("history")}
+            activeOpacity={0.8}
+          >
+            <Ionicons
+              name="time-outline"
+              size={13}
+              color={activeTab === "history" ? "#FFFFFF" : "#64748B"}
+            />
+            <Text
+              style={[
+                styles.tabChipText,
+                activeTab === "history" && styles.tabChipTextActive,
+              ]}
+            >
+              History {historyPlans.length > 0 ? `(${historyPlans.length})` : ""}
             </Text>
           </TouchableOpacity>
         </ScrollView>
@@ -343,63 +614,43 @@ export default function HairTreatmentScreen() {
         style={styles.mainScrollView}
         contentContainerStyle={styles.scrollContentContainer}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={["#EC4899"]}
+            tintColor="#EC4899"
+          />
+        }
       >
-        {/* COMPACT HAIR VITALS SUMMARY BAR */}
-        {activeTab === "all" && (
-          <View style={styles.quickVitalsBar}>
-            {/* Treatment Day */}
-            <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>PROGRESSION</Text>
-              <Text style={[styles.quickVitalVal, { color: "#EC4899" }]}>
-                Day {daysElapsed}
-              </Text>
-            </View>
+        
 
-            <View style={styles.quickVitalDivider} />
+        {/* ── TAB: OVERVIEW & PROTOCOL ── */}
+        {(activeTab === "all" || activeTab === "protocol") && (
+          <View style={styles.sectionWrap}>
+            {/* 1. CLINICAL PROGRAM INTAKE / REVIEW / PRESCRIBED CARD */}
+            <HairPlanIntakeCard
+              patientHairPlan={patientHairPlan}
+              onSelectProgramAndBook={handleSelectProgramAndBook}
+              onResetPlanState={handleResetPlanState}
+              onCompletePlan={handleCompletePlan}
+              onToggleChecklist={handleToggleChecklist}
+              onToggleDailyItem={handleToggleProtocolItem}
+            />
 
-            {/* Current Stage */}
-            <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>CLASSIFICATION</Text>
-              <Text style={[styles.quickVitalVal, { color: "#8B5CF6" }]}>
-                {profile.currentStageAssessment.selectedStage}
-              </Text>
-            </View>
-
-            <View style={styles.quickVitalDivider} />
-
-            {/* Daily Protocol Adherence */}
-            <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>PROTOCOL</Text>
-              <Text style={[styles.quickVitalVal, { color: "#059669" }]}>
-                {completedProtocolCount}/{totalProtocolCount} Done
-              </Text>
-            </View>
-
-            <View style={styles.quickVitalDivider} />
-
-            {/* Shedding Level */}
-            <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>SHEDDING</Text>
-              <Text
-                style={[
-                  styles.quickVitalVal,
-                  latestShedding?.sheddingLevel === "low"
-                    ? { color: "#10B981" }
-                    : latestShedding?.sheddingLevel === "heavy"
-                    ? { color: "#EF4444" }
-                    : { color: "#F59E0B" },
-                ]}
-              >
-                {latestShedding?.sheddingLevel
-                  ? latestShedding.sheddingLevel.toUpperCase()
-                  : "NORMAL"}
-              </Text>
-            </View>
+            {/* 2. DAILY REGROWTH PROTOCOL TRACKER (Visible only if program is approved in DB) */}
+            {isProgramApproved && (
+              <DailyRegrowthProtocolCard
+                items={profile.dailyProtocol.todayItems}
+                streak={profile.dailyProtocol.streak}
+                onToggleItem={handleToggleProtocolItem}
+              />
+            )}
           </View>
         )}
 
-        {/* 1. HAIR PROGRESSION PHOTO JOURNAL (BEFORE / AFTER SLIDER & GHOST CAMERA) */}
-        {(activeTab === "all" || activeTab === "journal") && (
+        {/* ── TAB: PHOTO JOURNAL (Visible only if program is approved in DB) ── */}
+        {isProgramApproved && (activeTab === "all" || activeTab === "journal") && (
           <HairProgressionPhotoJournalCard
             photos={profile.photos}
             treatmentStartDate={profile.treatmentStartDate}
@@ -408,32 +659,23 @@ export default function HairTreatmentScreen() {
           />
         )}
 
-        {/* 2. NORWOOD / LUDWIG HAIR LOSS STAGE ASSESSMENT */}
-        {(activeTab === "all" || activeTab === "stage") && (
+        {/* ── TAB: NORWOOD / LUDWIG (Visible only if program is approved in DB) ── */}
+        {isProgramApproved && (activeTab === "all" || activeTab === "stage") && (
           <NorwoodLudwigAssessmentCard
             assessment={profile.currentStageAssessment}
             onUpdateAssessment={handleUpdateAssessment}
           />
         )}
 
-        {/* 3. DAILY REGROWTH PROTOCOL TRACKER (WITH 10-MIN LLLT TIMER) */}
-        {(activeTab === "all" || activeTab === "protocol") && (
-          <DailyRegrowthProtocolCard
-            items={profile.dailyProtocol.todayItems}
-            streak={profile.dailyProtocol.streak}
-            onToggleItem={handleToggleProtocolItem}
-          />
-        )}
-
-        {/* 4. HAIR SHEDDING & DENSITY LOG */}
-        {(activeTab === "all" || activeTab === "shedding") && (
+        {/* ── TAB: SHEDDING LOG (Visible only if program is approved in DB) ── */}
+        {isProgramApproved && (activeTab === "all" || activeTab === "shedding") && (
           <HairSheddingDensityLogCard
             logs={profile.sheddingLogs}
             onAddLog={handleAddSheddingLog}
           />
         )}
 
-        {/* 5. CLINICAL CONSULTATION & HAIR RESTORATION PRODUCTS */}
+        {/* ── TAB: DOCTOR CARE ── */}
         {(activeTab === "all" || activeTab === "plans") && (
           <CategoryCards
             categoryTitle="Hair Treatment & Hair Care"
@@ -443,8 +685,13 @@ export default function HairTreatmentScreen() {
             accentColor="#EC4899"
             consultationIcon="sparkles"
             productsIcon="cart"
-            treatmentPlans={HAIR_TREATMENT_PLANS}
+            treatmentPlans={treatmentPlans}
           />
+        )}
+
+        {/* ── TAB: TREATMENT HISTORY ── */}
+        {activeTab === "history" && (
+          <HairPlanHistoryCard historyPlans={historyPlans} />
         )}
 
         <View style={{ height: 40 }} />
@@ -542,6 +789,9 @@ const styles = StyleSheet.create({
   scrollContentContainer: {
     paddingTop: 14,
     paddingBottom: 24,
+  },
+  sectionWrap: {
+    paddingHorizontal: 16,
   },
   quickVitalsBar: {
     flexDirection: "row",

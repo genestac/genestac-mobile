@@ -43,122 +43,67 @@ export const BloodPressureLogCard: React.FC<BloodPressureLogCardProps> = ({
   onDeleteLog,
 }) => {
   const [modalVisible, setModalVisible] = useState(false);
-  const [systolicInput, setSystolicInput] = useState("120");
-  const [diastolicInput, setDiastolicInput] = useState("80");
-  const [pulseInput, setPulseInput] = useState("72");
+  const [systolicInput, setSystolicInput] = useState("");
+  const [diastolicInput, setDiastolicInput] = useState("");
+  const [pulseInput, setPulseInput] = useState("");
   const [notesInput, setNotesInput] = useState("");
   const [historyExpanded, setHistoryExpanded] = useState(false);
 
-  const latest = logs[0] || {
-    systolic: 120,
-    diastolic: 80,
-    pulse: 72,
-    meanArterialPressure: 93.3,
-    classification: "normal" as const,
-  };
+  const latest = logs[0] || null;
+  const bpStatus = latest
+    ? classifyBloodPressure(latest.systolic, latest.diastolic)
+    : null;
 
-  const bpStatus = classifyBloodPressure(latest.systolic, latest.diastolic);
-
-  // 7-day weekly Blood Pressure calculations & chart points (Monday through Sunday)
+  // Chronological Blood Pressure calculations & chart points from real logged readings
   const weeklyData = useMemo(() => {
-    // Calculate Monday of the current week (baseline)
     const now = new Date();
-    const currentDay = now.getDay(); // 0 is Sun, 1 is Mon, ..., 6 is Sat
-    const diffToMonday = (currentDay + 6) % 7; // days since Monday
+    const currentDay = now.getDay();
+    const diffToMonday = (currentDay + 6) % 7;
     const monday = new Date(now);
     monday.setDate(now.getDate() - diffToMonday);
-    monday.setHours(0, 0, 0, 0);
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
 
-    // Build the 7 calendar days of the week starting from Monday (Mon = 0 ... Sun = 6)
-    const weekDays = [0, 1, 2, 3, 4, 5, 6].map((offset) => {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + offset);
-      return d;
-    });
+    const startStr = monday.toLocaleDateString([], { month: "short", day: "numeric" });
+    const endStr = sunday.toLocaleDateString([], { month: "short", day: "numeric" });
+    const weekRangeStr = `${startStr} – ${endStr}`;
 
-    // Helper to format date key YYYY-MM-DD
-    const toDateKey = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-    // Index existing logs by date key
-    const logsByDate = new Map<string, BloodPressureLog>();
-    logs.forEach((log) => {
-      const key = toDateKey(new Date(log.timestamp));
-      if (!logsByDate.has(key)) {
-        logsByDate.set(key, log);
-      }
-    });
-
-    // Check if any log matches this week's dates
-    const hasWeekLogs = weekDays.some((d) => logsByDate.has(toDateKey(d)));
-
-    let chartPoints: Array<{
-      systolic: number;
-      diastolic: number;
-      pulse: number;
-      timestamp: string;
-      dayLabel: string;
-      dateLabel: string;
-    }> = [];
-
-    if (hasWeekLogs) {
-      let fallbackSys = latest.systolic;
-      let fallbackDia = latest.diastolic;
-      let fallbackPulse = latest.pulse;
-
-      chartPoints = weekDays.map((d) => {
-        const key = toDateKey(d);
-        const match = logsByDate.get(key);
-        if (match) {
-          fallbackSys = match.systolic;
-          fallbackDia = match.diastolic;
-          fallbackPulse = match.pulse;
-          return {
-            systolic: match.systolic,
-            diastolic: match.diastolic,
-            pulse: match.pulse,
-            timestamp: match.timestamp,
-            dayLabel: d.toLocaleDateString([], { weekday: "short" }), // Mon, Tue, Wed, Thu, Fri, Sat, Sun
-            dateLabel: String(d.getDate()), // 19, 20, 21...
-          };
-        } else {
-          return {
-            systolic: fallbackSys,
-            diastolic: fallbackDia,
-            pulse: fallbackPulse,
-            timestamp: d.toISOString(),
-            dayLabel: d.toLocaleDateString([], { weekday: "short" }),
-            dateLabel: String(d.getDate()),
-          };
-        }
-      });
-    } else {
-      // Map available logs chronologically across the 7 days starting on Monday
-      const sortedLogs = [...logs]
-        .slice(0, 7)
-        .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
-      chartPoints = weekDays.map((d, idx) => {
-        const item = sortedLogs[idx] || sortedLogs[sortedLogs.length - 1] || latest;
-        return {
-          systolic: item.systolic,
-          diastolic: item.diastolic,
-          pulse: item.pulse,
-          timestamp: d.toISOString(),
-          dayLabel: d.toLocaleDateString([], { weekday: "short" }), // Mon, Tue, Wed...
-          dateLabel: String(d.getDate()), // 19, 20, 21...
-        };
-      });
+    if (logs.length === 0) {
+      return {
+        chartPoints: [] as Array<{
+          systolic: number;
+          diastolic: number;
+          pulse: number;
+          timestamp: string;
+          dayLabel: string;
+          dateLabel: string;
+        }>,
+        avgSys: null as number | null,
+        avgDia: null as number | null,
+        weekRangeStr,
+      };
     }
+
+    const sortedLogs = [...logs]
+      .slice(0, 7)
+      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+    const chartPoints = sortedLogs.map((item) => {
+      const d = new Date(item.timestamp);
+      return {
+        systolic: item.systolic,
+        diastolic: item.diastolic,
+        pulse: item.pulse,
+        timestamp: item.timestamp,
+        dayLabel: d.toLocaleDateString([], { weekday: "short" }),
+        dateLabel: String(d.getDate()),
+      };
+    });
 
     const totalSys = chartPoints.reduce((sum, item) => sum + item.systolic, 0);
     const totalDia = chartPoints.reduce((sum, item) => sum + item.diastolic, 0);
     const avgSys = Math.round(totalSys / chartPoints.length);
     const avgDia = Math.round(totalDia / chartPoints.length);
-
-    const startStr = weekDays[0].toLocaleDateString([], { month: "short", day: "numeric" });
-    const endStr = weekDays[6].toLocaleDateString([], { month: "short", day: "numeric" });
-    const weekRangeStr = `${startStr} – ${endStr}`;
 
     return {
       chartPoints,
@@ -166,7 +111,7 @@ export const BloodPressureLogCard: React.FC<BloodPressureLogCardProps> = ({
       avgDia,
       weekRangeStr,
     };
-  }, [logs, latest]);
+  }, [logs]);
 
   // Chart layout geometry
   const chartWidth = Math.min(screenWidth - 64, 340);
@@ -182,10 +127,14 @@ export const BloodPressureLogCard: React.FC<BloodPressureLogCardProps> = ({
     const list = weeklyData.chartPoints;
     if (list.length === 0) return [];
 
-    const stepX = (chartWidth - paddingX * 2) / Math.max(list.length - 1, 1);
+    const stepX =
+      list.length === 1
+        ? 0
+        : (chartWidth - paddingX * 2) / Math.max(list.length - 1, 1);
 
     return list.map((item, idx) => {
-      const x = paddingX + idx * stepX;
+      const x =
+        list.length === 1 ? chartWidth / 2 : paddingX + idx * stepX;
 
       const clampedSys = Math.max(bpMin, Math.min(bpMax, item.systolic));
       const ratioSys = (clampedSys - bpMin) / (bpMax - bpMin);
@@ -289,7 +238,13 @@ export const BloodPressureLogCard: React.FC<BloodPressureLogCardProps> = ({
       <View style={styles.actionButtonRow}>
         <TouchableOpacity
           style={styles.quickAddBtn}
-          onPress={() => setModalVisible(true)}
+          onPress={() => {
+            setSystolicInput("");
+            setDiastolicInput("");
+            setPulseInput("");
+            setNotesInput("");
+            setModalVisible(true);
+          }}
           activeOpacity={0.8}
         >
           <Ionicons name="add" size={16} color="#FFFFFF" />
@@ -298,48 +253,64 @@ export const BloodPressureLogCard: React.FC<BloodPressureLogCardProps> = ({
       </View>
 
       {/* HERO BP DISPLAY */}
-      <View
-        style={[
-          styles.heroZoneCard,
-          { backgroundColor: bpStatus.bgTint, borderColor: bpStatus.color + "40" },
-        ]}
-      >
-        <View style={styles.heroMainRow}>
-          <View>
-            <Text style={styles.readingLabel}>Latest Blood Pressure</Text>
-            <View style={styles.bpNumbersRow}>
-              <Text style={[styles.bpValueBig, { color: bpStatus.color }]}>
-                {latest.systolic}/{latest.diastolic}
-              </Text>
-              <Text style={styles.bpUnit}>mmHg</Text>
+      {latest && bpStatus ? (
+        <View
+          style={[
+            styles.heroZoneCard,
+            { backgroundColor: bpStatus.bgTint, borderColor: bpStatus.color + "40" },
+          ]}
+        >
+          <View style={styles.heroMainRow}>
+            <View>
+              <Text style={styles.readingLabel}>Latest Blood Pressure</Text>
+              <View style={styles.bpNumbersRow}>
+                <Text style={[styles.bpValueBig, { color: bpStatus.color }]}>
+                  {latest.systolic}/{latest.diastolic}
+                </Text>
+                <Text style={styles.bpUnit}>mmHg</Text>
+              </View>
+            </View>
+
+            <View style={[styles.bpStatusBadge, { backgroundColor: bpStatus.color }]}>
+              <Text style={styles.bpStatusBadgeText}>{bpStatus.label}</Text>
             </View>
           </View>
 
-          <View style={[styles.bpStatusBadge, { backgroundColor: bpStatus.color }]}>
-            <Text style={styles.bpStatusBadgeText}>{bpStatus.label}</Text>
+          {/* Resting Pulse Metric Chip */}
+          <View style={styles.subMetricsRow}>
+            <View style={styles.subMetricChip}>
+              <Ionicons name="heart" size={13} color="#E11D48" />
+              <Text style={styles.subMetricText}>
+                Resting Pulse: <Text style={styles.subMetricVal}>{latest.pulse} bpm</Text>
+              </Text>
+            </View>
           </View>
-        </View>
 
-        {/* Resting Pulse Metric Chip */}
-        <View style={styles.subMetricsRow}>
-          <View style={styles.subMetricChip}>
-            <Ionicons name="heart" size={13} color="#E11D48" />
-            <Text style={styles.subMetricText}>
-              Resting Pulse: <Text style={styles.subMetricVal}>{latest.pulse} bpm</Text>
-            </Text>
-          </View>
+          <Text style={styles.bpAdviceText}>💡 {bpStatus.advice}</Text>
         </View>
-
-        <Text style={styles.bpAdviceText}>💡 {bpStatus.advice}</Text>
-      </View>
+      ) : (
+        <View style={styles.emptyHeroCard}>
+          <Ionicons name="pulse-outline" size={24} color="#0284C7" />
+          <Text style={styles.emptyHeroTitle}>No Blood Pressure Readings Yet</Text>
+          <Text style={styles.emptyHeroSub}>
+            Tap "Log BP" above to record systolic, diastolic pressure, and resting pulse.
+          </Text>
+        </View>
+      )}
 
       {/* WEEKLY TREND LINE CHART */}
       <View style={styles.chartCard}>
         <View style={styles.chartHeaderRow}>
           <View>
-            <Text style={styles.chartTitle}>7-Day Blood Pressure Trend</Text>
+            <Text style={styles.chartTitle}>Recent Blood Pressure Trend</Text>
             <Text style={styles.chartSubtitle}>
-              {weeklyData.weekRangeStr} • Avg: <Text style={styles.chartAvgVal}>{weeklyData.avgSys}/{weeklyData.avgDia} mmHg</Text>
+              {weeklyData.avgSys !== null && weeklyData.avgDia !== null ? (
+                <>
+                  Avg: <Text style={styles.chartAvgVal}>{weeklyData.avgSys}/{weeklyData.avgDia} mmHg</Text>
+                </>
+              ) : (
+                weeklyData.weekRangeStr
+              )}
             </Text>
           </View>
           <View style={styles.legendContainer}>
@@ -354,138 +325,146 @@ export const BloodPressureLogCard: React.FC<BloodPressureLogCardProps> = ({
           </View>
         </View>
 
-        <View style={styles.svgContainer}>
-          <Svg width={chartWidth} height={chartHeight}>
-            <Defs>
-              <LinearGradient id="bpGradient" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#0284C7" stopOpacity="0.20" />
-                <Stop offset="100%" stopColor="#0284C7" stopOpacity="0.0" />
-              </LinearGradient>
-            </Defs>
+        {points.length > 0 ? (
+          <View style={styles.svgContainer}>
+            <Svg width={chartWidth} height={chartHeight}>
+              <Defs>
+                <LinearGradient id="bpGradient" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#0284C7" stopOpacity="0.20" />
+                  <Stop offset="100%" stopColor="#0284C7" stopOpacity="0.0" />
+                </LinearGradient>
+              </Defs>
 
-            {/* Target 120 mmHg Systolic reference line */}
-            <Line
-              x1={paddingX}
-              y1={chartHeight - paddingY - ((120 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
-              x2={chartWidth - paddingX}
-              y2={chartHeight - paddingY - ((120 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
-              stroke="#CBD5E1"
-              strokeDasharray="4, 4"
-              strokeWidth="1"
-            />
-            <SvgText
-              x={chartWidth - paddingX + 2}
-              y={chartHeight - paddingY - ((120 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2) + 3}
-              fontSize="9"
-              fill="#94A3B8"
-              textAnchor="start"
-            >
-              120
-            </SvgText>
-
-            {/* Target 80 mmHg Diastolic reference line */}
-            <Line
-              x1={paddingX}
-              y1={chartHeight - paddingY - ((80 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
-              x2={chartWidth - paddingX}
-              y2={chartHeight - paddingY - ((80 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
-              stroke="#E2E8F0"
-              strokeDasharray="4, 4"
-              strokeWidth="1"
-            />
-            <SvgText
-              x={chartWidth - paddingX + 2}
-              y={chartHeight - paddingY - ((80 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2) + 3}
-              fontSize="9"
-              fill="#94A3B8"
-              textAnchor="start"
-            >
-              80
-            </SvgText>
-
-            {/* Area fill under Systolic curve */}
-            {areaPath ? <Path d={areaPath} fill="url(#bpGradient)" /> : null}
-
-            {/* Systolic Line */}
-            {sysLinePath ? (
-              <Path
-                d={sysLinePath}
-                fill="none"
-                stroke="#0284C7"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              {/* Target 120 mmHg Systolic reference line */}
+              <Line
+                x1={paddingX}
+                y1={chartHeight - paddingY - ((120 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
+                x2={chartWidth - paddingX}
+                y2={chartHeight - paddingY - ((120 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
+                stroke="#CBD5E1"
+                strokeDasharray="4, 4"
+                strokeWidth="1"
               />
-            ) : null}
+              <SvgText
+                x={chartWidth - paddingX + 2}
+                y={chartHeight - paddingY - ((120 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2) + 3}
+                fontSize="9"
+                fill="#94A3B8"
+                textAnchor="start"
+              >
+                120
+              </SvgText>
 
-            {/* Diastolic Line */}
-            {diaLinePath ? (
-              <Path
-                d={diaLinePath}
-                fill="none"
-                stroke="#059669"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              {/* Target 80 mmHg Diastolic reference line */}
+              <Line
+                x1={paddingX}
+                y1={chartHeight - paddingY - ((80 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
+                x2={chartWidth - paddingX}
+                y2={chartHeight - paddingY - ((80 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2)}
+                stroke="#E2E8F0"
+                strokeDasharray="4, 4"
+                strokeWidth="1"
               />
-            ) : null}
+              <SvgText
+                x={chartWidth - paddingX + 2}
+                y={chartHeight - paddingY - ((80 - bpMin) / (bpMax - bpMin)) * (chartHeight - paddingY * 2) + 3}
+                fontSize="9"
+                fill="#94A3B8"
+                textAnchor="start"
+              >
+                80
+              </SvgText>
 
-            {/* Data point circles and labels */}
-            {points.map((pt, idx) => (
-              <React.Fragment key={idx}>
-                {/* Systolic point */}
-                <Circle cx={pt.x} cy={pt.ySys} r="3.5" fill="#0284C7" stroke="#FFFFFF" strokeWidth="1.5" />
-                <SvgText
-                  x={pt.x}
-                  y={pt.ySys - 6}
-                  fontSize="8"
-                  fontWeight="700"
-                  fill="#0284C7"
-                  textAnchor="middle"
-                >
-                  {pt.systolic}
-                </SvgText>
+              {/* Area fill under Systolic curve */}
+              {points.length >= 2 && areaPath ? <Path d={areaPath} fill="url(#bpGradient)" /> : null}
 
-                {/* Diastolic point */}
-                <Circle cx={pt.x} cy={pt.yDia} r="3.5" fill="#059669" stroke="#FFFFFF" strokeWidth="1.5" />
-                <SvgText
-                  x={pt.x}
-                  y={pt.yDia + 12}
-                  fontSize="8"
-                  fontWeight="700"
-                  fill="#059669"
-                  textAnchor="middle"
-                >
-                  {pt.diastolic}
-                </SvgText>
+              {/* Systolic Line */}
+              {points.length >= 2 && sysLinePath ? (
+                <Path
+                  d={sysLinePath}
+                  fill="none"
+                  stroke="#0284C7"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ) : null}
 
-                {/* Day starting name (e.g. Mon, Tue) */}
-                <SvgText
-                  x={pt.x}
-                  y={chartHeight - 16}
-                  fontSize="9.5"
-                  fontWeight="700"
-                  fill="#475569"
-                  textAnchor="middle"
-                >
-                  {pt.dayLabel}
-                </SvgText>
+              {/* Diastolic Line */}
+              {points.length >= 2 && diaLinePath ? (
+                <Path
+                  d={diaLinePath}
+                  fill="none"
+                  stroke="#059669"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ) : null}
 
-                {/* Date below day starting name (e.g. 19, 20) */}
-                <SvgText
-                  x={pt.x}
-                  y={chartHeight - 4}
-                  fontSize="8.5"
-                  fontWeight="600"
-                  fill="#94A3B8"
-                  textAnchor="middle"
-                >
-                  {pt.dateLabel}
-                </SvgText>
-              </React.Fragment>
-            ))}
-          </Svg>
-        </View>
+              {/* Data point circles and labels */}
+              {points.map((pt, idx) => (
+                <React.Fragment key={idx}>
+                  {/* Systolic point */}
+                  <Circle cx={pt.x} cy={pt.ySys} r="3.5" fill="#0284C7" stroke="#FFFFFF" strokeWidth="1.5" />
+                  <SvgText
+                    x={pt.x}
+                    y={pt.ySys - 6}
+                    fontSize="8"
+                    fontWeight="700"
+                    fill="#0284C7"
+                    textAnchor="middle"
+                  >
+                    {pt.systolic}
+                  </SvgText>
+
+                  {/* Diastolic point */}
+                  <Circle cx={pt.x} cy={pt.yDia} r="3.5" fill="#059669" stroke="#FFFFFF" strokeWidth="1.5" />
+                  <SvgText
+                    x={pt.x}
+                    y={pt.yDia + 12}
+                    fontSize="8"
+                    fontWeight="700"
+                    fill="#059669"
+                    textAnchor="middle"
+                  >
+                    {pt.diastolic}
+                  </SvgText>
+
+                  {/* Day starting name (e.g. Mon, Tue) */}
+                  <SvgText
+                    x={pt.x}
+                    y={chartHeight - 16}
+                    fontSize="9.5"
+                    fontWeight="700"
+                    fill="#475569"
+                    textAnchor="middle"
+                  >
+                    {pt.dayLabel}
+                  </SvgText>
+
+                  {/* Date below day starting name (e.g. 19, 20) */}
+                  <SvgText
+                    x={pt.x}
+                    y={chartHeight - 4}
+                    fontSize="8.5"
+                    fontWeight="600"
+                    fill="#94A3B8"
+                    textAnchor="middle"
+                  >
+                    {pt.dateLabel}
+                  </SvgText>
+                </React.Fragment>
+              ))}
+            </Svg>
+          </View>
+        ) : (
+          <View style={styles.emptyChartBox}>
+            <Text style={styles.emptyChartText}>
+              Log BP readings to plot your systolic and diastolic trend over time.
+            </Text>
+          </View>
+        )}
       </View>
 
       {/* LOG HISTORY ACCORDION */}
@@ -1049,5 +1028,38 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: "#FFFFFF",
+  },
+  emptyHeroCard: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    padding: 18,
+    alignItems: "center",
+    marginBottom: 12,
+    gap: 6,
+  },
+  emptyHeroTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#0F172A",
+    textAlign: "center",
+  },
+  emptyHeroSub: {
+    fontSize: 12,
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 17,
+  },
+  emptyChartBox: {
+    paddingVertical: 20,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyChartText: {
+    fontSize: 12,
+    color: "#64748B",
+    textAlign: "center",
   },
 });

@@ -1,7 +1,7 @@
 // app/(app)/heart-diabetes.tsx
 // Comprehensive Heart & Diabetes Clinical Specialty Care Hub
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -9,8 +9,10 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  RefreshControl,
+  ActivityIndicator,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import TopNavbar from "@/components/dashboard/TopNavbar";
 import { CategoryCards } from "@/components/CategoryCards";
@@ -20,9 +22,22 @@ import { supabase } from "@/lib/supabase";
 
 import {
   HeartDiabetesProfile,
-  DEFAULT_HEART_DIABETES_PROFILE,
-  loadHeartDiabetesProfile,
-  saveHeartDiabetesProfile,
+  EMPTY_HEART_DIABETES_PROFILE,
+  MedicationPreset,
+  clearHeartDiabetesLocalStorage,
+  fetchClinicalHeartPlansFromDb,
+  fetchClinicalHeartMedicationPresetsFromDb,
+  fetchHeartDiabetesDataSupabase,
+  addGlucoseLogSupabase,
+  deleteGlucoseLogSupabase,
+  addBPLogSupabase,
+  deleteBPLogSupabase,
+  upsertHbA1cGoalSupabase,
+  upsertCardioRiskFactorsSupabase,
+  addMedicationSupabase,
+  updateMedicationTakenSupabase,
+  updateMedicationReminderSupabase,
+  deleteMedicationSupabase,
   evaluateGlucose,
   classifyBloodPressure,
   calculateMAP,
@@ -40,234 +55,404 @@ import { BloodPressureLogCard } from "@/components/heartDiabetes/BloodPressureLo
 import { HbA1cCardioRiskCard } from "@/components/heartDiabetes/HbA1cCardioRiskCard";
 import { MedicationInsulinTimersCard } from "@/components/heartDiabetes/MedicationInsulinTimersCard";
 
-const HEART_DIABETES_PLANS = [
-  "Blood pressure",
-  "Cholesterol",
-  "Diabetes",
-  "ECG and cardiac testing",
-  "Continuous glucose monitoring",
-  "Cardiology consultation",
-  "Lifestyle-risk reduction",
-];
-
 type ActiveTab = "all" | "glucose" | "bp" | "hba1c" | "meds" | "plans";
 
 export default function HeartDiabetesScreen() {
+  const [userId, setUserId] = useState<string | null>(null);
+  const [userName, setUserName] = useState("User");
   const [profile, setProfile] = useState<HeartDiabetesProfile>(
-    DEFAULT_HEART_DIABETES_PROFILE,
+    EMPTY_HEART_DIABETES_PROFILE,
   );
+  const [dbPlans, setDbPlans] = useState<string[]>([]);
+  const [medPresets, setMedPresets] = useState<MedicationPreset[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>("all");
   const [isUserPrimaryGoal, setIsUserPrimaryGoal] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const goalInfo = getPrimaryGoalInfo("Heart & Diabetes");
 
-  useEffect(() => {
-    async function init() {
-      const data = await loadHeartDiabetesProfile();
-      setProfile(data);
+  const loadAllData = useCallback(async (isPullRefresh = false) => {
+    if (isPullRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
 
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.user) {
-        const goal = await fetchUserPrimaryGoal(session.user.id);
+    try {
+      await clearHeartDiabetesLocalStorage();
+
+      const [plans, presets, sessionRes] = await Promise.all([
+        fetchClinicalHeartPlansFromDb(),
+        fetchClinicalHeartMedicationPresetsFromDb(),
+        supabase.auth.getSession(),
+      ]);
+
+      setDbPlans(plans);
+      setMedPresets(presets);
+
+      const sessionUser = sessionRes.data.session?.user;
+      if (sessionUser) {
+        setUserId(sessionUser.id);
+        const [data, goal, userRowRes] = await Promise.all([
+          fetchHeartDiabetesDataSupabase(sessionUser.id),
+          fetchUserPrimaryGoal(sessionUser.id),
+          supabase
+            .from("users")
+            .select("name")
+            .eq("id", sessionUser.id)
+            .maybeSingle(),
+        ]);
+
+        setProfile(data);
         const isGoal =
           !!goal &&
           (goal.toLowerCase().includes("heart") ||
             goal.toLowerCase().includes("diabetes"));
         setIsUserPrimaryGoal(isGoal);
+
+        const resolvedName =
+          userRowRes.data?.name?.trim() ||
+          sessionUser.user_metadata?.full_name ||
+          sessionUser.email?.split("@")[0] ||
+          "User";
+        setUserName(resolvedName.split(" ")[0]);
+      } else {
+        setUserId(null);
+        setProfile(EMPTY_HEART_DIABETES_PROFILE);
       }
+    } catch (err) {
+      console.error("Failed loading Heart & Diabetes dashboard:", err);
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
     }
-    init();
   }, []);
 
-  // Update helper
-  const updateProfile = (nextProfile: HeartDiabetesProfile) => {
-    setProfile(nextProfile);
-    saveHeartDiabetesProfile(nextProfile);
+  useFocusEffect(
+    useCallback(() => {
+      loadAllData(false);
+    }, [loadAllData]),
+  );
+
+  const ensureAuthenticatedUser = async (): Promise<string | null> => {
+    if (userId) return userId;
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user?.id) {
+      setUserId(data.session.user.id);
+      return data.session.user.id;
+    }
+    Alert.alert(
+      "Sign In Required",
+      "Please sign in to save your clinical logs.",
+    );
+    return null;
   };
 
   // 1. GLUCOSE LOGGING
-  const handleAddGlucoseLog = (newLog: Omit<GlucoseLog, "id" | "zone">) => {
+  const handleAddGlucoseLog = async (newLog: Omit<GlucoseLog, "id" | "zone">) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
     const zoneInfo = evaluateGlucose(newLog.value, newLog.context);
-    const logItem: GlucoseLog = {
+    const saved = await addGlucoseLogSupabase(uid, {
       ...newLog,
-      id: `gl-${Date.now()}`,
       zone: zoneInfo.zone,
-    };
-    const updatedLogs = [logItem, ...profile.glucoseLogs];
-    updateProfile({
-      ...profile,
-      glucoseLogs: updatedLogs,
     });
+
+    if (!saved) {
+      Alert.alert(
+        "Save Failed",
+        "Could not save glucose reading to database. Please try again.",
+      );
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      glucoseLogs: [saved, ...prev.glucoseLogs],
+    }));
     Alert.alert(
       "Glucose Reading Logged",
-      `${newLog.value} mg/dL (${newLog.context === "fasting" ? "Fasting" : "Post-Meal"}) recorded. Status: ${zoneInfo.label}.`,
+      `${saved.value} mg/dL (${saved.context === "fasting" ? "Fasting" : "Post-Prandial"}) recorded. Status: ${zoneInfo.label}.`,
     );
   };
 
-  const handleDeleteGlucoseLog = (id: string) => {
-    const updatedLogs = profile.glucoseLogs.filter((l) => l.id !== id);
-    updateProfile({
-      ...profile,
-      glucoseLogs: updatedLogs,
-    });
+  const handleDeleteGlucoseLog = async (id: string) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const ok = await deleteGlucoseLogSupabase(uid, id);
+    if (!ok) {
+      Alert.alert("Delete Failed", "Could not remove glucose reading.");
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      glucoseLogs: prev.glucoseLogs.filter((l) => l.id !== id),
+    }));
   };
 
   // 2. BLOOD PRESSURE LOGGING
-  const handleAddBPLog = (
+  const handleAddBPLog = async (
     newLog: Omit<
       BloodPressureLog,
       "id" | "meanArterialPressure" | "classification"
     >,
   ) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
     const map = calculateMAP(newLog.systolic, newLog.diastolic);
     const classificationInfo = classifyBloodPressure(
       newLog.systolic,
       newLog.diastolic,
     );
 
-    const bpItem: BloodPressureLog = {
+    const saved = await addBPLogSupabase(uid, {
       ...newLog,
-      id: `bp-${Date.now()}`,
       meanArterialPressure: map,
       classification: classificationInfo.classification,
-    };
-
-    const updatedBP = [bpItem, ...profile.bpLogs];
-    updateProfile({
-      ...profile,
-      bpLogs: updatedBP,
     });
+
+    if (!saved) {
+      Alert.alert(
+        "Save Failed",
+        "Could not save blood pressure reading to database. Please try again.",
+      );
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      bpLogs: [saved, ...prev.bpLogs],
+    }));
 
     Alert.alert(
       "Blood Pressure Logged",
-      `${newLog.systolic}/${newLog.diastolic} mmHg (Pulse: ${newLog.pulse} bpm) recorded. Status: ${classificationInfo.label}.`,
+      `${saved.systolic}/${saved.diastolic} mmHg (Pulse: ${saved.pulse} bpm) recorded. Status: ${classificationInfo.label}.`,
     );
   };
 
-  const handleDeleteBPLog = (id: string) => {
-    const updatedBP = profile.bpLogs.filter((b) => b.id !== id);
-    updateProfile({
-      ...profile,
-      bpLogs: updatedBP,
-    });
+  const handleDeleteBPLog = async (id: string) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const ok = await deleteBPLogSupabase(uid, id);
+    if (!ok) {
+      Alert.alert("Delete Failed", "Could not remove blood pressure log.");
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      bpLogs: prev.bpLogs.filter((b) => b.id !== id),
+    }));
   };
 
   // 3. HbA1c & CARDIO RISK
-  const handleUpdateHbA1cGoal = (updated: Partial<HbA1cGoalData>) => {
-    const updatedGoal = {
-      ...profile.hba1cGoal,
-      ...updated,
-    };
-    updateProfile({
-      ...profile,
+  const handleUpdateHbA1cGoal = async (updatedGoal: HbA1cGoalData) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const ok = await upsertHbA1cGoalSupabase(uid, updatedGoal);
+    if (!ok) {
+      Alert.alert(
+        "Save Failed",
+        "Could not update HbA1c goal in database. Please try again.",
+      );
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
       hba1cGoal: updatedGoal,
-    });
+    }));
     Alert.alert(
       "HbA1c Updated",
       `Latest HbA1c set to ${updatedGoal.currentHbA1c}%. Target: ${updatedGoal.targetHbA1c}%.`,
     );
   };
 
-  const handleUpdateCardioFactors = (factors: CardioRiskFactors) => {
-    updateProfile({
-      ...profile,
+  const handleUpdateCardioFactors = async (factors: CardioRiskFactors) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const ok = await upsertCardioRiskFactorsSupabase(uid, factors);
+    if (!ok) {
+      Alert.alert(
+        "Save Failed",
+        "Could not save cardiovascular risk factors. Please try again.",
+      );
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
       cardioRiskFactors: factors,
-    });
+    }));
     Alert.alert(
       "Cardiovascular Risk Updated",
-      "Risk assessment recalculated successfully.",
+      "Risk assessment recalculated and saved successfully.",
     );
   };
 
   // 4. MEDICATIONS & INSULIN
-  const handleToggleMedTaken = (id: string) => {
-    const updatedMeds = profile.medications.map((m) => {
-      if (m.id === id) {
-        const nextTaken = !m.takenToday;
-        return {
-          ...m,
-          takenToday: nextTaken,
-          lastTakenTimestamp: nextTaken ? new Date().toISOString() : undefined,
-          streakDays: nextTaken
-            ? m.streakDays + 1
-            : Math.max(0, m.streakDays - 1),
-        };
-      }
-      return m;
-    });
+  const handleToggleMedTaken = async (id: string) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
 
-    updateProfile({
-      ...profile,
-      medications: updatedMeds,
-    });
+    const target = profile.medications.find((m) => m.id === id);
+    if (!target) return;
+
+    const nextTaken = !target.takenToday;
+    const nextStreak = nextTaken
+      ? target.streakDays + 1
+      : Math.max(0, target.streakDays - 1);
+
+    const ok = await updateMedicationTakenSupabase(
+      uid,
+      id,
+      nextTaken,
+      nextStreak,
+    );
+    if (!ok) {
+      Alert.alert("Update Failed", "Could not update medication status.");
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      medications: prev.medications.map((m) =>
+        m.id === id
+          ? {
+              ...m,
+              takenToday: nextTaken,
+              lastTakenTimestamp: nextTaken
+                ? new Date().toISOString()
+                : undefined,
+              streakDays: nextStreak,
+            }
+          : m,
+      ),
+    }));
   };
 
   const handleAddMedication = async (
     newMed: Omit<MedicationReminder, "id" | "takenToday" | "streakDays">,
   ) => {
-    const medItem: MedicationReminder = {
-      ...newMed,
-      id: `med-${Date.now()}`,
-      takenToday: false,
-      streakDays: 0,
-    };
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
 
-    if (medItem.reminderEnabled) {
-      await scheduleMedicationNotification(medItem);
+    const created = await addMedicationSupabase(uid, newMed);
+    if (!created) {
+      Alert.alert(
+        "Save Failed",
+        "Could not save medication to your daily schedule.",
+      );
+      return;
     }
 
-    const updatedMeds = [...profile.medications, medItem];
-    updateProfile({
-      ...profile,
-      medications: updatedMeds,
-    });
+    if (created.reminderEnabled) {
+      const notifId = await scheduleMedicationNotification(created);
+      if (notifId) {
+        await updateMedicationReminderSupabase(uid, created.id, true, notifId);
+        created.notificationId = notifId;
+      }
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      medications: [...prev.medications, created],
+    }));
 
     Alert.alert(
       "Medication Added",
-      `${medItem.name} (${medItem.dosage}) added to your daily schedule.`,
+      `${created.name} (${created.dosage}) added to your daily schedule.`,
     );
   };
 
   const handleToggleMedReminder = async (id: string, enabled: boolean) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
     const targetMed = profile.medications.find((m) => m.id === id);
     if (!targetMed) return;
 
+    let nextNotificationId: string | null = null;
     if (enabled) {
-      await scheduleMedicationNotification(targetMed);
+      nextNotificationId = await scheduleMedicationNotification(targetMed);
     } else {
-      await cancelMedicationNotification(id);
+      await cancelMedicationNotification(targetMed.notificationId);
     }
 
-    const updatedMeds = profile.medications.map((m) =>
-      m.id === id ? { ...m, reminderEnabled: enabled } : m,
+    const ok = await updateMedicationReminderSupabase(
+      uid,
+      id,
+      enabled,
+      nextNotificationId,
     );
+    if (!ok) {
+      Alert.alert("Update Failed", "Could not update reminder setting.");
+      return;
+    }
 
-    updateProfile({
-      ...profile,
-      medications: updatedMeds,
-    });
+    setProfile((prev) => ({
+      ...prev,
+      medications: prev.medications.map((m) =>
+        m.id === id
+          ? {
+              ...m,
+              reminderEnabled: enabled,
+              notificationId: nextNotificationId || undefined,
+            }
+          : m,
+      ),
+    }));
+
+    if (enabled) {
+      Alert.alert(
+        "Reminder Scheduled",
+        `Daily push reminder activated for ${targetMed.name} at ${targetMed.time}.`,
+      );
+    }
   };
 
   const handleDeleteMedication = async (id: string) => {
-    await cancelMedicationNotification(id);
-    const updatedMeds = profile.medications.filter((m) => m.id !== id);
-    updateProfile({
-      ...profile,
-      medications: updatedMeds,
-    });
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const targetMed = profile.medications.find((m) => m.id === id);
+    await cancelMedicationNotification(targetMed?.notificationId);
+
+    const ok = await deleteMedicationSupabase(uid, id);
+    if (!ok) {
+      Alert.alert("Delete Failed", "Could not delete medication.");
+      return;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      medications: prev.medications.filter((m) => m.id !== id),
+    }));
   };
 
-  // Quick summary numbers for top strip
-  const latestGlucose = profile.glucoseLogs[0]?.value || 95;
-  const latestBP = profile.bpLogs[0] || { systolic: 120, diastolic: 80 };
-  const currentHbA1c = profile.hba1cGoal.currentHbA1c;
+  // Quick summary numbers for top strip (null when user has no recorded data)
+  const latestFastingGlucose =
+    profile.glucoseLogs.find((l) => l.context === "fasting")?.value ?? null;
+  const latestPostPrandialGlucose =
+    profile.glucoseLogs.find((l) => l.context === "post_prandial")?.value ??
+    null;
+  const latestBP = profile.bpLogs.length > 0 ? profile.bpLogs[0] : null;
+  const currentHbA1c = profile.hba1cGoal
+    ? profile.hba1cGoal.currentHbA1c
+    : null;
   const medsDone = profile.medications.filter((m) => m.takenToday).length;
   const medsTotal = profile.medications.length;
 
   return (
     <View style={styles.rootContainer}>
-      <TopNavbar userName="User" />
+      <TopNavbar userName={userName} />
 
       {/* SUBHEADER NAVIGATION: Left Aligned Title */}
       <View style={styles.subHeaderNavRow}>
@@ -436,7 +621,7 @@ export default function HeartDiabetesScreen() {
                 activeTab === "plans" && styles.tabChipTextActive,
               ]}
             >
-              Doctor & Shop
+              Doctor Care
             </Text>
           </TouchableOpacity>
         </ScrollView>
@@ -447,15 +632,47 @@ export default function HeartDiabetesScreen() {
         style={styles.mainScrollView}
         contentContainerStyle={styles.scrollContentContainer}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => loadAllData(true)}
+            tintColor="#E11D48"
+          />
+        }
       >
+        {isLoading && (
+          <View style={styles.loadingBanner}>
+            <ActivityIndicator size="small" color="#E11D48" />
+            <Text style={styles.loadingText}>
+              Loading clinical records from database...
+            </Text>
+          </View>
+        )}
+
         {/* TOP COMPACT VITALS OVERVIEW BAR (In All Overview mode) */}
         {activeTab === "all" && (
           <View style={styles.quickVitalsBar}>
             <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>GLUCOSE</Text>
-              <Text style={[styles.quickVitalVal, { color: "#E11D48" }]}>
-                {latestGlucose} <Text style={styles.quickVitalUnit}>mg/dL</Text>
-              </Text>
+              <Text style={styles.quickVitalLabel}>SUGAR (F / PP)</Text>
+              {latestFastingGlucose !== null ||
+              latestPostPrandialGlucose !== null ? (
+                <View style={styles.quickVitalSplitCol}>
+                  <Text style={styles.quickVitalSplitText}>
+                    <Text style={styles.quickVitalTagF}>F </Text>
+                    {latestFastingGlucose !== null ? latestFastingGlucose : "—"}
+                  </Text>
+                  <Text style={styles.quickVitalSplitText}>
+                    <Text style={styles.quickVitalTagPP}>PP </Text>
+                    {latestPostPrandialGlucose !== null
+                      ? latestPostPrandialGlucose
+                      : "—"}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={[styles.quickVitalVal, { color: "#E11D48" }]}>
+                  —
+                </Text>
+              )}
             </View>
 
             <View style={styles.quickVitalDivider} />
@@ -463,7 +680,7 @@ export default function HeartDiabetesScreen() {
             <View style={styles.quickVitalItem}>
               <Text style={styles.quickVitalLabel}>BLOOD PRESSURE</Text>
               <Text style={[styles.quickVitalVal, { color: "#0284C7" }]}>
-                {latestBP.systolic}/{latestBP.diastolic}
+                {latestBP ? `${latestBP.systolic}/${latestBP.diastolic}` : "—"}
               </Text>
             </View>
 
@@ -472,7 +689,7 @@ export default function HeartDiabetesScreen() {
             <View style={styles.quickVitalItem}>
               <Text style={styles.quickVitalLabel}>HbA1c</Text>
               <Text style={[styles.quickVitalVal, { color: "#7C3AED" }]}>
-                {currentHbA1c}%
+                {currentHbA1c !== null ? `${currentHbA1c}%` : "—"}
               </Text>
             </View>
 
@@ -510,6 +727,7 @@ export default function HeartDiabetesScreen() {
           <HbA1cCardioRiskCard
             goalData={profile.hba1cGoal}
             cardioFactors={profile.cardioRiskFactors}
+            latestSystolicBP={latestBP?.systolic ?? null}
             onUpdateGoal={handleUpdateHbA1cGoal}
             onUpdateFactors={handleUpdateCardioFactors}
           />
@@ -519,6 +737,7 @@ export default function HeartDiabetesScreen() {
         {(activeTab === "all" || activeTab === "meds") && (
           <MedicationInsulinTimersCard
             medications={profile.medications}
+            presets={medPresets}
             onToggleTaken={handleToggleMedTaken}
             onAddMedication={handleAddMedication}
             onToggleReminder={handleToggleMedReminder}
@@ -526,13 +745,13 @@ export default function HeartDiabetesScreen() {
           />
         )}
 
-        {/* 5. CARE PLANS, 1-ON-1 DOCTOR SESSION & CLINICAL PRODUCTS */}
+        {/* 5. 1-ON-1 DOCTOR CONSULTATIONS */}
         {(activeTab === "all" || activeTab === "plans") && (
           <View style={styles.categoryCardsSection}>
             <View style={styles.sectionHeaderRow}>
               <Ionicons name="shield-checkmark" size={16} color="#E11D48" />
               <Text style={styles.sectionHeaderText}>
-                Doctor Consultations & Medical Devices
+                Doctor Consultations
               </Text>
             </View>
             <CategoryCards
@@ -543,7 +762,7 @@ export default function HeartDiabetesScreen() {
               accentColor="#E11D48"
               consultationIcon="pulse"
               productsIcon="cart"
-              treatmentPlans={HEART_DIABETES_PLANS}
+              treatmentPlans={dbPlans}
               scrollEnabled={false}
             />
           </View>
@@ -676,6 +895,24 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#94A3B8",
   },
+  quickVitalSplitCol: {
+    alignItems: "center",
+    gap: 1,
+  },
+  quickVitalSplitText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#0F172A",
+    lineHeight: 14,
+  },
+  quickVitalTagF: {
+    color: "#059669",
+    fontWeight: "800",
+  },
+  quickVitalTagPP: {
+    color: "#2563EB",
+    fontWeight: "800",
+  },
   quickVitalDivider: {
     width: 1,
     height: 24,
@@ -695,5 +932,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
     color: "#0F172A",
+  },
+  loadingBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 8,
+    marginBottom: 10,
+    backgroundColor: "#FFF1F2",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#FECDD3",
+  },
+  loadingText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#BE123C",
   },
 });

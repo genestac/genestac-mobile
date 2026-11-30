@@ -15,12 +15,13 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import {
   MedicationReminder,
-  scheduleMedicationNotification,
-  cancelMedicationNotification,
+  MedicationPreset,
+  MedicationType,
 } from "@/lib/heartDiabetes";
 
 interface MedicationInsulinTimersCardProps {
   medications: MedicationReminder[];
+  presets?: MedicationPreset[];
   onToggleTaken: (id: string) => void;
   onAddMedication: (
     med: Omit<MedicationReminder, "id" | "takenToday" | "streakDays">
@@ -33,6 +34,7 @@ export const MedicationInsulinTimersCard: React.FC<
   MedicationInsulinTimersCardProps
 > = ({
   medications,
+  presets = [],
   onToggleTaken,
   onAddMedication,
   onToggleReminder,
@@ -43,9 +45,7 @@ export const MedicationInsulinTimersCard: React.FC<
   const [dosageInput, setDosageInput] = useState("");
   const [instructionsInput, setInstructionsInput] = useState("");
   const [timeInput, setTimeInput] = useState("08:00 AM");
-  const [typeInput, setTypeInput] = useState<"oral" | "insulin" | "statin">(
-    "oral"
-  );
+  const [typeInput, setTypeInput] = useState<MedicationType>("oral");
   const [reminderEnabled, setReminderEnabled] = useState(true);
 
   // Calculate upcoming dose
@@ -54,26 +54,22 @@ export const MedicationInsulinTimersCard: React.FC<
   const pendingMeds = medications.filter((m) => !m.takenToday);
   const nextMed = pendingMeds[0];
 
-  const handleOpenAddModal = (presetType?: "oral" | "insulin" | "statin") => {
-    if (presetType === "insulin") {
-      setNameInput("Basal Insulin (Glargine)");
-      setDosageInput("14 Units");
-      setInstructionsInput("Inject subcutaneously at bedtime");
-      setTimeInput("10:00 PM");
-      setTypeInput("insulin");
-    } else if (presetType === "statin") {
-      setNameInput("Atorvastatin (Lipitor)");
-      setDosageInput("20 mg");
-      setInstructionsInput("Take at bedtime with water");
-      setTimeInput("09:30 PM");
-      setTypeInput("statin");
-    } else {
-      setNameInput("Metformin HCl");
-      setDosageInput("500 mg");
-      setInstructionsInput("Take with meal to avoid GI distress");
-      setTimeInput("08:00 AM");
-      setTypeInput("oral");
-    }
+  const handleOpenAddModal = () => {
+    setNameInput("");
+    setDosageInput("");
+    setInstructionsInput("");
+    setTimeInput("08:00 AM");
+    setTypeInput("oral");
+    setReminderEnabled(true);
+    setModalVisible(true);
+  };
+
+  const handleOpenPresetModal = (preset: MedicationPreset) => {
+    setNameInput(preset.name);
+    setDosageInput(preset.dosage);
+    setInstructionsInput(preset.instructions);
+    setTimeInput(preset.timeLabel);
+    setTypeInput(preset.medType);
     setReminderEnabled(true);
     setModalVisible(true);
   };
@@ -87,26 +83,22 @@ export const MedicationInsulinTimersCard: React.FC<
       return;
     }
 
-    // Parse hour / minute from timeInput (e.g. "08:00 AM" or "20:00")
+    // Parse hour / minute from timeInput (e.g. "08:00 AM" or "20:00") and clamp to DB bounds
     let hour = 8;
     let min = 0;
     const parts = timeInput.trim().split(":");
     if (parts.length >= 2) {
-      let h = parseInt(parts[0], 10) || 8;
+      const parsedH = parseInt(parts[0], 10);
+      let h = Number.isNaN(parsedH) ? 8 : parsedH;
       const minPart = parts[1].split(" ")[0];
-      min = parseInt(minPart, 10) || 0;
-      if (
-        timeInput.toLowerCase().includes("pm") &&
-        h < 12
-      ) {
+      const parsedM = parseInt(minPart, 10);
+      min = Number.isNaN(parsedM) ? 0 : Math.max(0, Math.min(59, parsedM));
+      if (timeInput.toLowerCase().includes("pm") && h < 12) {
         h += 12;
-      } else if (
-        timeInput.toLowerCase().includes("am") &&
-        h === 12
-      ) {
+      } else if (timeInput.toLowerCase().includes("am") && h === 12) {
         h = 0;
       }
-      hour = h;
+      hour = Math.max(0, Math.min(23, h));
     }
 
     onAddMedication({
@@ -123,19 +115,10 @@ export const MedicationInsulinTimersCard: React.FC<
     setModalVisible(false);
   };
 
-  const handleToggleReminderSwitch = async (
+  const handleToggleReminderSwitch = (
     med: MedicationReminder,
     nextVal: boolean
   ) => {
-    if (nextVal) {
-      await scheduleMedicationNotification(med);
-      Alert.alert(
-        "Reminder Scheduled",
-        `Daily push reminder activated for ${med.name} at ${med.time}.`
-      );
-    } else {
-      await cancelMedicationNotification(med.id);
-    }
     onToggleReminder(med.id, nextVal);
   };
 
@@ -158,7 +141,7 @@ export const MedicationInsulinTimersCard: React.FC<
       <View style={styles.actionButtonRow}>
         <TouchableOpacity
           style={styles.addBtn}
-          onPress={() => handleOpenAddModal("oral")}
+          onPress={handleOpenAddModal}
           activeOpacity={0.8}
         >
           <Ionicons name="add" size={16} color="#FFFFFF" />
@@ -207,40 +190,36 @@ export const MedicationInsulinTimersCard: React.FC<
           <View style={{ flex: 1 }}>
             <Text style={styles.emptyTitle}>No medications added yet</Text>
             <Text style={styles.emptySubtitle}>
-              Tap "Add Dose" above or choose a quick preset below to track daily doses and smart reminders.
+              {presets.length > 0
+                ? 'Tap "Add Dose" above or choose a quick preset below to track daily doses and smart reminders.'
+                : 'Tap "Add Dose" above to add your daily medications and schedule smart reminders.'}
             </Text>
           </View>
         </View>
       )}
 
-      {/* QUICK PRESET ADD CHIPS */}
-      <View style={styles.quickAddRow}>
-        <Text style={styles.quickAddLabel}>Quick Add:</Text>
-        <TouchableOpacity
-          style={styles.presetChip}
-          onPress={() => handleOpenAddModal("oral")}
-        >
-          <Text style={styles.presetChipText}>+ Metformin</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.presetChip}
-          onPress={() => handleOpenAddModal("statin")}
-        >
-          <Text style={styles.presetChipText}>+ Statin</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.presetChip}
-          onPress={() => handleOpenAddModal("insulin")}
-        >
-          <Text style={styles.presetChipText}>+ Insulin</Text>
-        </TouchableOpacity>
-      </View>
+      {/* QUICK PRESET ADD CHIPS (loaded from Supabase catalog) */}
+      {presets.length > 0 && (
+        <View style={styles.quickAddRow}>
+          <Text style={styles.quickAddLabel}>Quick Add:</Text>
+          {presets.map((preset) => (
+            <TouchableOpacity
+              key={preset.id}
+              style={styles.presetChip}
+              onPress={() => handleOpenPresetModal(preset)}
+            >
+              <Text style={styles.presetChipText}>+ {preset.name}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
 
       {/* MEDICATIONS LIST */}
       <View style={styles.medsList}>
         {medications.map((item) => {
           const isInsulin = item.type === "insulin";
           const isStatin = item.type === "statin";
+          const isBp = item.type === "bp";
 
           return (
             <View
@@ -257,7 +236,7 @@ export const MedicationInsulinTimersCard: React.FC<
                       styles.medTypeIconCircle,
                       isInsulin
                         ? styles.iconInsulin
-                        : isStatin
+                        : isStatin || isBp
                         ? styles.iconStatin
                         : styles.iconOral,
                     ]}
@@ -266,7 +245,7 @@ export const MedicationInsulinTimersCard: React.FC<
                       name={
                         isInsulin
                           ? "fitness"
-                          : isStatin
+                          : isStatin || isBp
                           ? "heart"
                           : "medkit"
                       }
@@ -274,7 +253,7 @@ export const MedicationInsulinTimersCard: React.FC<
                       color={
                         isInsulin
                           ? "#7C3AED"
-                          : isStatin
+                          : isStatin || isBp
                           ? "#E11D48"
                           : "#059669"
                       }
@@ -398,6 +377,7 @@ export const MedicationInsulinTimersCard: React.FC<
                 { id: "oral", label: "💊 Oral Tablet" },
                 { id: "insulin", label: "💉 Insulin" },
                 { id: "statin", label: "🫀 Statin / Lipid" },
+                { id: "bp", label: "❤️ BP Med" },
               ].map((t) => (
                 <TouchableOpacity
                   key={t.id}

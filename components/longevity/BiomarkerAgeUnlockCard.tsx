@@ -28,9 +28,9 @@ interface BiomarkerAgeUnlockCardProps {
 }
 
 export const BiomarkerAgeUnlockCard: React.FC<BiomarkerAgeUnlockCardProps> = ({
-  chronoAge = 38,
-  bioAge = 33.4,
-  paceOfAging = 0.84,
+  chronoAge,
+  bioAge,
+  paceOfAging = 1.0,
   hasBookedTest = false,
   hasUploadedReport = false,
   biomarkersData,
@@ -391,8 +391,9 @@ export const BiomarkerAgeUnlockCard: React.FC<BiomarkerAgeUnlockCardProps> = ({
         {showBiomarkerBreakdown && (
           <View style={styles.breakdownContainer}>
             {LONGEVITY_9_BIOMARKERS.map((bm) => {
-              const val = biomarkersData?.[bm.id] ?? bm.defaultValue;
-              const st = getBiomarkerStatus(bm.id, val);
+              const rawVal = biomarkersData?.[bm.id];
+              const hasVal = typeof rawVal === "number" && !isNaN(rawVal);
+              const st = hasVal ? getBiomarkerStatus(bm.id, rawVal) : null;
 
               return (
                 <View key={bm.id} style={styles.breakdownRowCard}>
@@ -406,23 +407,25 @@ export const BiomarkerAgeUnlockCard: React.FC<BiomarkerAgeUnlockCardProps> = ({
                   </View>
                   <View style={styles.breakdownValueCol}>
                     <Text style={styles.breakdownValueText}>
-                      {val} {bm.standardUnit}
+                      {hasVal ? `${rawVal} ${bm.standardUnit}` : "—"}
                     </Text>
-                    <View
-                      style={[
-                        styles.breakdownStatusPill,
-                        { backgroundColor: st.bgColor },
-                      ]}
-                    >
-                      <Text
+                    {st && (
+                      <View
                         style={[
-                          styles.breakdownStatusPillText,
-                          { color: st.color },
+                          styles.breakdownStatusPill,
+                          { backgroundColor: st.bgColor },
                         ]}
                       >
-                        {st.label}
-                      </Text>
-                    </View>
+                        <Text
+                          style={[
+                            styles.breakdownStatusPillText,
+                            { color: st.color },
+                          ]}
+                        >
+                          {st.label}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 </View>
               );
@@ -430,7 +433,7 @@ export const BiomarkerAgeUnlockCard: React.FC<BiomarkerAgeUnlockCardProps> = ({
           </View>
         )}
 
-        {/* Reset Demo Flow link */}
+        {/* Reset Assessment Flow link */}
         {onResetDemoFlow && (
           <TouchableOpacity
             style={styles.resetFlowLink}
@@ -439,7 +442,7 @@ export const BiomarkerAgeUnlockCard: React.FC<BiomarkerAgeUnlockCardProps> = ({
           >
             <Ionicons name="refresh" size={12} color="#6366F1" />
             <Text style={styles.resetFlowLinkText}>
-              Reset Test & Report Flow (Demo)
+              Reset Biomarker Assessment Flow
             </Text>
           </TouchableOpacity>
         )}

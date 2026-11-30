@@ -1,17 +1,18 @@
 // app/(app)/skin-laser-treatment.tsx
 // Comprehensive Skin & Laser Specialty Care Hub
-// Healing Recovery Timeline, AM/PM Skincare Routine Checklist & Fitzpatrick Barrier Quiz
+// Healing Recovery Timeline, AM/PM Skincare Routine Checklist & Completed History
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  RefreshControl,
   Alert,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import TopNavbar from "@/components/dashboard/TopNavbar";
 import { CategoryCards } from "@/components/CategoryCards";
@@ -27,55 +28,152 @@ import {
   LaserSession,
   LaserTreatmentType,
   SkincareStep,
-  FitzpatrickSkinData,
-  getHealingTimelineForLaser,
   getChecklistForLaser,
   getLaserProtocolMeta,
+  getRecommendedProtocolForProgram,
+  fetchClinicalProtocolsFromDb,
+  fetchClinicalTreatmentPlansFromDb,
+  getAllClinicalProtocols,
+  clearPatientSkinPlanLocalStorage,
+  PatientSkinPlan,
+  fetchActivePatientSkinPlan,
+  fetchPatientSkinPlanHistory,
+  upsertPatientSkinPlan,
+  deletePatientSkinPlan,
 } from "@/lib/skinLaser";
 
 import { PostLaserHealingCard } from "@/components/skinLaser/PostLaserHealingCard";
 import { AmPmSkincareRoutineCard } from "@/components/skinLaser/AmPmSkincareRoutineCard";
-import { FitzpatrickBarrierQuizCard } from "@/components/skinLaser/FitzpatrickBarrierQuizCard";
+import { SkinPlanHistoryCard } from "@/components/skinLaser/SkinPlanHistoryCard";
 
-const SKIN_LASER_TREATMENT_PLANS = [
-  "AI skin analysis",
-  "Acne and pigmentation",
-  "Anti-ageing and rejuvenation",
-  "Botox and fillers",
-  "Lasers and skin tightening",
-  "Scars and stretch marks",
-  "Post-weight-loss facial and body restoration",
-];
-
-type ActiveTab = "all" | "healing" | "routine" | "quiz" | "plans";
+type ActiveTab = "procedure" | "history";
 
 export default function SkinLaserTreatmentScreen() {
   const [profile, setProfile] = useState<SkinLaserProfile>(
     DEFAULT_SKIN_LASER_PROFILE
   );
-  const [activeTab, setActiveTab] = useState<ActiveTab>("all");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("procedure");
   const [isUserPrimaryGoal, setIsUserPrimaryGoal] = useState<boolean>(false);
+  const [patientSkinPlan, setPatientSkinPlan] = useState<PatientSkinPlan | null>(null);
+  const [historyPlans, setHistoryPlans] = useState<PatientSkinPlan[]>([]);
+  const [treatmentPlans, setTreatmentPlans] = useState<string[]>(() => {
+    const cached = getAllClinicalProtocols();
+    return cached.length > 0 ? cached.map((p) => p.meta.type) : [];
+  });
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
   const goalInfo = getPrimaryGoalInfo("Skin Laser Treatment");
+
+  const syncSkinPlanFromDb = useCallback(async (uid: string) => {
+    await clearPatientSkinPlanLocalStorage(uid);
+    const [plan, history] = await Promise.all([
+      fetchActivePatientSkinPlan(uid),
+      fetchPatientSkinPlanHistory(uid),
+    ]);
+    setPatientSkinPlan(plan);
+    setHistoryPlans(history);
+
+    if (plan?.status === "approved" && plan.assigned_protocol) {
+      const assignedProto = plan.assigned_protocol as LaserTreatmentType;
+      setProfile((prev) => ({
+        ...prev,
+        laserSession: {
+          isActive: true,
+          laserType: assignedProto,
+          sessionDate: plan.treatment_start_date || new Date().toISOString(),
+          currentDay: plan.current_day || 1,
+          comfortLevel: plan.comfort_level || 3,
+          notes: plan.doctor_notes || prev.laserSession.notes,
+        },
+        checklists:
+          plan.checklists && plan.checklists.length > 0
+            ? plan.checklists
+            : getChecklistForLaser(assignedProto),
+      }));
+    }
+  }, []);
 
   useEffect(() => {
     async function init() {
+      const protocolsDb = await fetchClinicalProtocolsFromDb();
+      const dbPlanNames = Object.keys(protocolsDb);
+      if (dbPlanNames.length > 0) {
+        setTreatmentPlans(dbPlanNames);
+      } else {
+        const livePlans = await fetchClinicalTreatmentPlansFromDb();
+        if (livePlans.length > 0) {
+          setTreatmentPlans(livePlans);
+        }
+      }
+
       const data = await loadSkinLaserProfile();
       setProfile(data);
 
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (session?.user) {
-        const goal = await fetchUserPrimaryGoal(session.user.id);
-        const isGoal =
-          !!goal &&
-          (goal.toLowerCase().includes("skin") ||
-            goal.toLowerCase().includes("laser"));
-        setIsUserPrimaryGoal(isGoal);
+      const uid = session?.user?.id || null;
+      setCurrentUserId(uid);
+
+      if (!uid) {
+        await clearPatientSkinPlanLocalStorage();
+        setPatientSkinPlan(null);
+        setHistoryPlans([]);
+        return;
       }
+
+      const goal = await fetchUserPrimaryGoal(uid);
+      const isGoal =
+        !!goal &&
+        (goal.toLowerCase().includes("skin") ||
+          goal.toLowerCase().includes("laser"));
+      setIsUserPrimaryGoal(isGoal);
+
+      await syncSkinPlanFromDb(uid);
     }
     init();
-  }, []);
+  }, [syncSkinPlanFromDb]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (currentUserId) {
+        syncSkinPlanFromDb(currentUserId).catch(() => {});
+      }
+    }, [currentUserId, syncSkinPlanFromDb])
+  );
+
+  const ensureAuthenticatedUser = async (): Promise<string | null> => {
+    if (currentUserId) return currentUserId;
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const uid = session?.user?.id || null;
+    if (uid) {
+      setCurrentUserId(uid);
+      return uid;
+    }
+    Alert.alert("Sign In Required", "Please sign in to save your clinical skin plan.");
+    return null;
+  };
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const protocolsDb = await fetchClinicalProtocolsFromDb();
+      const dbPlanNames = Object.keys(protocolsDb);
+      if (dbPlanNames.length > 0) {
+        setTreatmentPlans(dbPlanNames);
+      }
+      const uid = currentUserId;
+      if (uid) {
+        await syncSkinPlanFromDb(uid);
+      }
+    } catch (err) {
+      console.warn("onRefresh error in skin laser treatment:", err);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [currentUserId, syncSkinPlanFromDb]);
 
   // Update & persist helper with functional updater support
   const updateProfile = (
@@ -90,21 +188,39 @@ export default function SkinLaserTreatmentScreen() {
 
   // 1. LASER HEALING TIMELINE HANDLERS
   const handleUpdateSession = (updated: Partial<LaserSession>) => {
+    const nextSession = { ...profile.laserSession, ...updated };
     updateProfile((prev) => ({
       ...prev,
-      laserSession: {
-        ...prev.laserSession,
-        ...updated,
-      },
+      laserSession: nextSession,
       lastUpdatedDate: new Date().toISOString(),
     }));
+
+    const uid = currentUserId;
+    if (uid && patientSkinPlan) {
+      const protocol = nextSession.laserType;
+      upsertPatientSkinPlan({
+        id: patientSkinPlan.id,
+        user_id: uid,
+        program_name: patientSkinPlan.program_name || protocol,
+        assigned_protocol: protocol,
+        status: patientSkinPlan.status || "pending",
+        current_day: nextSession.currentDay,
+        comfort_level: nextSession.comfortLevel,
+        doctor_notes: nextSession.notes,
+        checklists: profile.checklists,
+        treatment_start_date: nextSession.sessionDate?.split("T")[0],
+      }).then((saved) => setPatientSkinPlan(saved));
+    }
   };
 
-  const handleResetSession = (
+  const handleResetSession = async (
     laserType: LaserTreatmentType,
     sessionDate?: string,
     notes?: string
   ) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
     const meta = getLaserProtocolMeta(laserType);
     const date = sessionDate || new Date().toISOString();
     const finalNotes =
@@ -121,22 +237,124 @@ export default function SkinLaserTreatmentScreen() {
       notes: finalNotes,
     };
 
+    const newChecklists = getChecklistForLaser(laserType);
+
     updateProfile((prev) => ({
       ...prev,
       laserSession: newSession,
-      checklists: getChecklistForLaser(laserType),
+      checklists: newChecklists,
       lastUpdatedDate: new Date().toISOString(),
     }));
+
+    const planToSave: Partial<PatientSkinPlan> & { user_id: string; program_name: string } = {
+      id: patientSkinPlan?.id,
+      user_id: uid,
+      program_name: patientSkinPlan?.program_name || laserType,
+      status: patientSkinPlan?.status || "pending",
+      assigned_protocol: laserType,
+      treatment_start_date: date.split("T")[0],
+      current_day: 1,
+      comfort_level: 3,
+      checklists: newChecklists,
+      doctor_notes: finalNotes,
+    };
+
+    const saved = await upsertPatientSkinPlan(planToSave);
+    setPatientSkinPlan(saved);
   };
 
   const handleToggleChecklist = (id: string) => {
+    const updatedChecklists = profile.checklists.map((c) =>
+      c.id === id ? { ...c, completed: !c.completed } : c
+    );
+
     updateProfile((prev) => ({
       ...prev,
-      checklists: prev.checklists.map((c) =>
-        c.id === id ? { ...c, completed: !c.completed } : c
-      ),
+      checklists: updatedChecklists,
       lastUpdatedDate: new Date().toISOString(),
     }));
+
+    const uid = currentUserId;
+    if (uid && patientSkinPlan) {
+      const protocol = profile.laserSession.laserType;
+      upsertPatientSkinPlan({
+        id: patientSkinPlan.id,
+        user_id: uid,
+        program_name: patientSkinPlan.program_name || protocol,
+        assigned_protocol: protocol,
+        status: patientSkinPlan.status || "pending",
+        current_day: profile.laserSession.currentDay,
+        comfort_level: profile.laserSession.comfortLevel,
+        doctor_notes: profile.laserSession.notes,
+        checklists: updatedChecklists,
+        treatment_start_date: profile.laserSession.sessionDate?.split("T")[0],
+      }).then((saved) => setPatientSkinPlan(saved));
+    }
+  };
+
+  // 1B. CLINICAL PROGRAM & DOCTOR APPROVAL HANDLERS
+  const handleSelectProgramAndBook = async (programName: string) => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const recommendedProtocol = getRecommendedProtocolForProgram(programName);
+
+    const newPlan: Partial<PatientSkinPlan> & { user_id: string; program_name: string } = {
+      user_id: uid,
+      program_name: programName,
+      status: "pending",
+      assigned_protocol: recommendedProtocol,
+      current_day: 1,
+      comfort_level: 3,
+      checklists: getChecklistForLaser(recommendedProtocol),
+    };
+
+    const saved = await upsertPatientSkinPlan(newPlan);
+    setPatientSkinPlan(saved);
+
+    Alert.alert(
+      "Program Selected Successfully",
+      "Our team will contact you soon."
+    );
+  };
+
+  const handleResetPlanState = async () => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    await deletePatientSkinPlan(uid);
+    setPatientSkinPlan(null);
+    const history = await fetchPatientSkinPlanHistory(uid);
+    setHistoryPlans(history);
+  };
+
+  const handleCompletePlan = async () => {
+    const uid = await ensureAuthenticatedUser();
+    if (!uid) return;
+
+    const protocol = patientSkinPlan?.assigned_protocol || profile.laserSession.laserType;
+
+    await upsertPatientSkinPlan({
+      id: patientSkinPlan?.id,
+      user_id: uid,
+      program_name: patientSkinPlan?.program_name || protocol,
+      assigned_protocol: protocol,
+      status: "completed",
+      current_day: 7,
+      comfort_level: profile.laserSession.comfortLevel,
+      checklists: profile.checklists,
+      doctor_notes: profile.laserSession.notes,
+      treatment_start_date: profile.laserSession.sessionDate?.split("T")[0],
+    });
+
+    setPatientSkinPlan(null);
+    const history = await fetchPatientSkinPlanHistory(uid);
+    setHistoryPlans(history);
+
+    Alert.alert(
+      "Program Completed 🎉",
+      "Your recovery protocol has been marked completed and saved to Treatment History."
+    );
   };
 
   // 2. AM / PM SKINCARE ROUTINE HANDLERS
@@ -214,23 +432,9 @@ export default function SkinLaserTreatmentScreen() {
     });
   };
 
-  // 4. FITZPATRICK & BARRIER QUIZ HANDLER
-  const handleUpdateFitzpatrick = (updated: FitzpatrickSkinData) => {
-    updateProfile({
-      ...profile,
-      fitzpatrick: updated,
-    });
-  };
-
-  // Quick Overview Stats
-  const currentTimeline = getHealingTimelineForLaser(profile.laserSession.laserType);
-  const currentDayData = currentTimeline.find((d) => d.day === profile.laserSession.currentDay);
-  const healingStageName = currentDayData?.shortLabel
-    ? `Day ${profile.laserSession.currentDay} (${currentDayData.shortLabel})`
-    : `Day ${profile.laserSession.currentDay}`;
-
-  const amDoneCount = profile.routine.amSteps.filter((s) => s.completed).length;
-  const amTotalCount = profile.routine.amSteps.length;
+  // Plan approval status (Only 'approved' unlocks prescribed laser & routines)
+  const isPlanApproved =
+    patientSkinPlan?.status === "approved" && !!patientSkinPlan.assigned_protocol;
 
   return (
     <View style={styles.rootContainer}>
@@ -271,119 +475,58 @@ export default function SkinLaserTreatmentScreen() {
         )}
       </View>
 
-      {/* ── HORIZONTAL CATEGORY FILTER TABS ── */}
+      {/* ── HORIZONTAL CATEGORY FILTER TABS: PROCEDURE & HISTORY ONLY ── */}
       <View style={styles.tabsWrapper}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.tabsScrollContent}
         >
+          {/* 1. PROCEDURE TAB */}
           <TouchableOpacity
-            style={[styles.tabChip, activeTab === "all" && styles.tabChipActive]}
-            onPress={() => setActiveTab("all")}
+            style={[
+              styles.tabChip,
+              activeTab === "procedure" && styles.tabChipActive,
+            ]}
+            onPress={() => setActiveTab("procedure")}
             activeOpacity={0.8}
           >
             <Ionicons
               name="sparkles"
               size={13}
-              color={activeTab === "all" ? "#FFFFFF" : "#64748B"}
+              color={activeTab === "procedure" ? "#FFFFFF" : "#64748B"}
             />
             <Text
               style={[
                 styles.tabChipText,
-                activeTab === "all" && styles.tabChipTextActive,
+                activeTab === "procedure" && styles.tabChipTextActive,
               ]}
             >
               Procedure
             </Text>
           </TouchableOpacity>
 
+          {/* 2. HISTORY TAB */}
           <TouchableOpacity
             style={[
               styles.tabChip,
-              activeTab === "healing" && styles.tabChipActive,
+              activeTab === "history" && styles.tabChipActive,
             ]}
-            onPress={() => setActiveTab("healing")}
+            onPress={() => setActiveTab("history")}
             activeOpacity={0.8}
           >
             <Ionicons
-              name="bandage-outline"
+              name="time-outline"
               size={13}
-              color={activeTab === "healing" ? "#FFFFFF" : "#64748B"}
+              color={activeTab === "history" ? "#FFFFFF" : "#64748B"}
             />
             <Text
               style={[
                 styles.tabChipText,
-                activeTab === "healing" && styles.tabChipTextActive,
+                activeTab === "history" && styles.tabChipTextActive,
               ]}
             >
-              Laser Healing
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.tabChip,
-              activeTab === "routine" && styles.tabChipActive,
-            ]}
-            onPress={() => setActiveTab("routine")}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="list-outline"
-              size={13}
-              color={activeTab === "routine" ? "#FFFFFF" : "#64748B"}
-            />
-            <Text
-              style={[
-                styles.tabChipText,
-                activeTab === "routine" && styles.tabChipTextActive,
-              ]}
-            >
-              AM/PM Routine
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tabChip, activeTab === "quiz" && styles.tabChipActive]}
-            onPress={() => setActiveTab("quiz")}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="finger-print-outline"
-              size={13}
-              color={activeTab === "quiz" ? "#FFFFFF" : "#64748B"}
-            />
-            <Text
-              style={[
-                styles.tabChipText,
-                activeTab === "quiz" && styles.tabChipTextActive,
-              ]}
-            >
-              Skin Type & Barrier
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.tabChip,
-              activeTab === "plans" && styles.tabChipActive,
-            ]}
-            onPress={() => setActiveTab("plans")}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="medkit-outline"
-              size={13}
-              color={activeTab === "plans" ? "#FFFFFF" : "#64748B"}
-            />
-            <Text
-              style={[
-                styles.tabChipText,
-                activeTab === "plans" && styles.tabChipTextActive,
-              ]}
-            >
-              Doctor & Shop
+              History {historyPlans.length > 0 ? `(${historyPlans.length})` : ""}
             </Text>
           </TouchableOpacity>
         </ScrollView>
@@ -394,90 +537,67 @@ export default function SkinLaserTreatmentScreen() {
         style={styles.mainScrollView}
         contentContainerStyle={styles.scrollContentContainer}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={["#0284C7"]}
+            tintColor="#0284C7"
+          />
+        }
       >
-        {/* COMPACT SKIN VITALS OVERVIEW BAR (In All Overview Mode) */}
-        {activeTab === "all" && (
-          <View style={styles.quickVitalsBar}>
-            {/* Healing */}
-            <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>HEALING</Text>
-              <Text style={[styles.quickVitalVal, { color: "#E11D48" }]}>
-                {healingStageName}
-              </Text>
-            </View>
-
-            <View style={styles.quickVitalDivider} />
-
-            {/* Routine */}
-            <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>AM ROUTINE</Text>
-              <Text style={[styles.quickVitalVal, { color: "#0D9488" }]}>
-                {amDoneCount}/{amTotalCount} Done
-              </Text>
-            </View>
-
-            <View style={styles.quickVitalDivider} />
-
-            {/* Barrier */}
-            <View style={styles.quickVitalItem}>
-              <Text style={styles.quickVitalLabel}>BARRIER</Text>
-              <Text style={[styles.quickVitalVal, { color: "#059669" }]}>
-                {profile.fitzpatrick.barrierHealthScore}%
-              </Text>
-            </View>
-          </View>
-        )}
-
-        {/* 1. POST-LASER HEALING & RECOVERY TRACKER */}
-        {(activeTab === "all" || activeTab === "healing") && (
-          <PostLaserHealingCard
-            session={profile.laserSession}
-            checklists={profile.checklists}
-            onUpdateSession={handleUpdateSession}
-            onToggleChecklist={handleToggleChecklist}
-            onResetSession={handleResetSession}
-          />
-        )}
-
-        {/* 2. AM / PM SKINCARE ROUTINE CHECKLIST */}
-        {(activeTab === "all" || activeTab === "routine") && (
-          <AmPmSkincareRoutineCard
-            routine={profile.routine}
-            onToggleStep={handleToggleRoutineStep}
-            onAddStep={handleAddRoutineStep}
-            onResetRoutine={handleResetRoutine}
-          />
-        )}
-
-        {/* 3. FITZPATRICK SKIN TYPE & BARRIER HEALTH QUIZ */}
-        {(activeTab === "all" || activeTab === "quiz") && (
-          <FitzpatrickBarrierQuizCard
-            fitzpatrick={profile.fitzpatrick}
-            onUpdateFitzpatrick={handleUpdateFitzpatrick}
-          />
-        )}
-
-        {/* 4. CARE PLANS, 1-ON-1 DOCTOR SESSION & CLINICAL PRODUCTS */}
-        {(activeTab === "all" || activeTab === "plans") && (
-          <View style={styles.categoryCardsSection}>
-            <View style={styles.sectionHeaderRow}>
-              <Ionicons name="shield-checkmark" size={16} color="#0284C7" />
-              <Text style={styles.sectionHeaderText}>
-                Doctor Consultations & Medical Skincare
-              </Text>
-            </View>
-            <CategoryCards
-              categoryTitle="Skin Laser Treatment"
-              categoryTagline="Advanced skincare, laser resurfacing & aesthetic dermatological care."
-              consultationSubtitle="Book a consultation with certified laser dermatologists for skin resurfacing & rejuvenation."
-              productsSubtitle="Purchase post-laser healing creams, soothing gels & clinical sunscreen protection packs."
-              accentColor="#0284C7"
-              consultationIcon="sparkles"
-              productsIcon="cart"
-              treatmentPlans={SKIN_LASER_TREATMENT_PLANS}
-              scrollEnabled={false}
+        {/* ── TAB 1: PROCEDURE CONTENT ── */}
+        {activeTab === "procedure" && (
+          <>
+            {/* 1. POST-LASER HEALING & RECOVERY TRACKER */}
+            <PostLaserHealingCard
+              session={profile.laserSession}
+              checklists={profile.checklists}
+              onUpdateSession={handleUpdateSession}
+              onToggleChecklist={handleToggleChecklist}
+              onResetSession={handleResetSession}
+              patientSkinPlan={patientSkinPlan}
+              onSelectProgramAndBook={handleSelectProgramAndBook}
+              onResetPlanState={handleResetPlanState}
+              onCompletePlan={handleCompletePlan}
             />
-          </View>
+
+            {/* 2. AM / PM SKINCARE ROUTINE CHECKLIST (Visible only if program is approved) */}
+            {isPlanApproved && (
+              <AmPmSkincareRoutineCard
+                routine={profile.routine}
+                onToggleStep={handleToggleRoutineStep}
+                onAddStep={handleAddRoutineStep}
+                onResetRoutine={handleResetRoutine}
+              />
+            )}
+
+            {/* 3. 1-ON-1 DOCTOR CONSULTATIONS */}
+            <View style={styles.categoryCardsSection}>
+              <View style={styles.sectionHeaderRow}>
+                <Ionicons name="shield-checkmark" size={16} color="#0284C7" />
+                <Text style={styles.sectionHeaderText}>
+                  Doctor Consultations
+                </Text>
+              </View>
+              <CategoryCards
+                categoryTitle="Skin Laser Treatment"
+                categoryTagline="Advanced skincare, laser resurfacing & aesthetic dermatological care."
+                consultationSubtitle="Book a consultation with certified laser dermatologists for skin resurfacing & rejuvenation."
+                productsSubtitle="Purchase post-laser healing creams, soothing gels & clinical sunscreen protection packs."
+                accentColor="#0284C7"
+                consultationIcon="sparkles"
+                productsIcon="cart"
+                treatmentPlans={treatmentPlans}
+                scrollEnabled={false}
+              />
+            </View>
+          </>
+        )}
+
+        {/* ── TAB 2: COMPLETED SKIN PROGRAMS HISTORY ── */}
+        {activeTab === "history" && (
+          <SkinPlanHistoryCard historyPlans={historyPlans} />
         )}
       </ScrollView>
 
@@ -544,7 +664,8 @@ const styles = StyleSheet.create({
   },
   tabsScrollContent: {
     paddingHorizontal: 16,
-    gap: 8,
+    gap: 46,
+    margin:"auto"
   },
   tabChip: {
     flexDirection: "row",
@@ -576,43 +697,6 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 40,
   },
-  quickVitalsBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  quickVitalItem: {
-    flex: 1,
-    alignItems: "center",
-  },
-  quickVitalLabel: {
-    fontSize: 9,
-    fontWeight: "800",
-    color: "#64748B",
-    letterSpacing: 0.6,
-    marginBottom: 2,
-  },
-  quickVitalVal: {
-    fontSize: 11.5,
-    fontWeight: "800",
-  },
-  quickVitalDivider: {
-    width: 1,
-    height: 22,
-    backgroundColor: "#E2E8F0",
-  },
   categoryCardsSection: {
     marginTop: 4,
   },
@@ -626,5 +710,51 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
     color: "#0F172A",
+  },
+  routineLockedCard: {
+    backgroundColor: "#FFFBEB",
+    borderRadius: 16,
+    padding: 20,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    marginBottom: 16,
+  },
+  routineLockedIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#FEF3C7",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+  routineLockedTitle: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#92400E",
+    marginBottom: 6,
+    textAlign: "center",
+  },
+  routineLockedDesc: {
+    fontSize: 12,
+    color: "#78350F",
+    lineHeight: 18,
+    textAlign: "center",
+    marginBottom: 16,
+  },
+  routineLockedBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#D97706",
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+  },
+  routineLockedBtnText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
 });

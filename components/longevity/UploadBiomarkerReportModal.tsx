@@ -1,5 +1,5 @@
 // components/longevity/UploadBiomarkerReportModal.tsx
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -10,15 +10,19 @@ import {
   TextInput,
   ActivityIndicator,
   Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import * as FileSystem from "expo-file-system";
 import { SafeLinearGradient as LinearGradient } from "@/components/ui/SafeLinearGradient";
+import { uploadToCloudinary } from "@/lib/cloudinary";
 import {
   LONGEVITY_9_BIOMARKERS,
-  DEMO_HEALTHY_BIOMARKERS,
-  DEMO_ELEVATED_BIOMARKERS,
   calculateLevinePhenoAge,
   getBiomarkerStatus,
   PhenoAgeResult,
@@ -38,11 +42,15 @@ interface UploadBiomarkerReportModalProps {
   chronoAge: number;
   initialBiomarkers?: Record<string, number>;
   onReportSuccess: (data: {
+    chronoAge: number;
     bioAge: number;
     paceOfAging: number;
+    mortalityScorePercent: number;
+    riskCategory: string;
     biomarkers: Record<string, number>;
     fileName?: string;
-  }) => void;
+    fileUrl?: string;
+  }) => Promise<void> | void;
 }
 
 export const UploadBiomarkerReportModal: React.FC<
@@ -56,54 +64,113 @@ export const UploadBiomarkerReportModal: React.FC<
 }) => {
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [selectedUri, setSelectedUri] = useState<string | null>(null);
-  const [analyzingFile, setAnalyzingFile] = useState(false);
+  const [selectedMimeType, setSelectedMimeType] = useState<string>("application/pdf");
   const [submitting, setSubmitting] = useState(false);
+  const [ageInput, setAgeInput] = useState<string>(
+    chronoAge > 0 ? String(chronoAge) : ""
+  );
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [overlayHeight, setOverlayHeight] = useState(0);
+  const closedOverlayHeightRef = useRef(0);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const fieldYMapRef = useRef<Record<string, number>>({});
+  const biomarkersContainerYRef = useRef(0);
 
-  // Form values for the 9 biomarkers
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+
+  // Form values for the 9 biomarkers (empty unless previously saved in DB)
   const [values, setValues] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     LONGEVITY_9_BIOMARKERS.forEach((b) => {
-      const val = initialBiomarkers?.[b.id] ?? b.defaultValue;
-      initial[b.id] = String(val);
+      const val = initialBiomarkers?.[b.id];
+      initial[b.id] = val !== undefined ? String(val) : "";
     });
     return initial;
   });
 
-  // Sync if initialBiomarkers changes
-  React.useEffect(() => {
-    if (initialBiomarkers && Object.keys(initialBiomarkers).length > 0) {
-      const updated: Record<string, string> = {};
-      LONGEVITY_9_BIOMARKERS.forEach((b) => {
-        if (initialBiomarkers[b.id] !== undefined) {
-          updated[b.id] = String(initialBiomarkers[b.id]);
-        } else {
-          updated[b.id] = String(b.defaultValue);
-        }
-      });
-      setValues(updated);
+  // Sync if initialBiomarkers or chronoAge changes
+  useEffect(() => {
+    if (chronoAge > 0) {
+      setAgeInput(String(chronoAge));
     }
-  }, [initialBiomarkers, visible]);
+    const updated: Record<string, string> = {};
+    LONGEVITY_9_BIOMARKERS.forEach((b) => {
+      if (initialBiomarkers && initialBiomarkers[b.id] !== undefined) {
+        updated[b.id] = String(initialBiomarkers[b.id]);
+      } else {
+        updated[b.id] = "";
+      }
+    });
+    setValues(updated);
+  }, [initialBiomarkers, chronoAge, visible]);
+
+  // Track software keyboard visibility and height for Android & iOS Modal Dialogs
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      closedOverlayHeightRef.current = 0;
+      return;
+    }
+
+    const showEvent =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
+
+  const scrollToField = (key: string, offsetBase = 0) => {
+    setTimeout(() => {
+      const y = fieldYMapRef.current[key];
+      if (typeof y === "number") {
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, offsetBase + y - 16),
+          animated: true,
+        });
+      }
+    }, 160);
+  };
+
+  const baseOverlayHeight =
+    closedOverlayHeightRef.current || overlayHeight || windowHeight;
+  const osResizedDelta =
+    keyboardHeight > 0 && overlayHeight > 0
+      ? Math.max(0, baseOverlayHeight - overlayHeight)
+      : 0;
+  const androidExtraKeyboardPad =
+    Platform.OS === "android" && keyboardHeight > 0
+      ? Math.max(0, keyboardHeight - osResizedDelta)
+      : 0;
+
+  const topSafeMargin = Math.max(insets.top, 20);
+  const effectiveBottomSafe = Math.max(insets.bottom, 20);
+  const sheetBottomPadding =
+    keyboardHeight > 0 ? 12 : effectiveBottomSafe + 12;
+  const availableSheetMaxHeight = Math.max(
+    300,
+    (overlayHeight || windowHeight) -
+      topSafeMargin -
+      androidExtraKeyboardPad -
+      8
+  );
 
   const handleUpdateValue = (id: string, text: string) => {
     setValues((prev) => ({
       ...prev,
       [id]: text,
     }));
-  };
-
-  const handleFillDemo = (preset: "healthy" | "elevated") => {
-    const data =
-      preset === "healthy" ? DEMO_HEALTHY_BIOMARKERS : DEMO_ELEVATED_BIOMARKERS;
-    const next: Record<string, string> = {};
-    LONGEVITY_9_BIOMARKERS.forEach((b) => {
-      next[b.id] = String(data[b.id] ?? b.defaultValue);
-    });
-    setValues(next);
-    setSelectedFileName(
-      preset === "healthy"
-        ? "Sample_Optimal_Lab_Report.pdf"
-        : "Sample_Elevated_Report.pdf"
-    );
   };
 
   // Pick Document (PDF / Image)
@@ -126,7 +193,7 @@ export const UploadBiomarkerReportModal: React.FC<
           const asset = docResult.assets[0];
           setSelectedUri(asset.uri);
           setSelectedFileName(asset.name || "Longevity_Lab_Report.pdf");
-          simulateExtractBiomarkers(asset.name || "Lab_Report.pdf");
+          setSelectedMimeType(asset.mimeType || "application/pdf");
           return;
         }
       }
@@ -154,13 +221,13 @@ export const UploadBiomarkerReportModal: React.FC<
         const asset = pickerResult.assets[0];
         setSelectedUri(asset.uri);
         setSelectedFileName(asset.fileName || "Lab_Report_Scan.jpg");
-        simulateExtractBiomarkers(asset.fileName || "Lab_Report.jpg");
+        setSelectedMimeType(asset.mimeType || "image/jpeg");
       }
     } catch (err) {
       console.error("Document pick error:", err);
       Alert.alert(
         "File Error",
-        "Could not access document picker. You can still enter biomarker values below directly."
+        "Could not access document picker. You can enter biomarker values below directly."
       );
     }
   };
@@ -189,7 +256,7 @@ export const UploadBiomarkerReportModal: React.FC<
         const asset = cameraResult.assets[0];
         setSelectedUri(asset.uri);
         setSelectedFileName("Camera_Lab_Report.jpg");
-        simulateExtractBiomarkers("Camera_Lab_Report.jpg");
+        setSelectedMimeType(asset.mimeType || "image/jpeg");
       }
     } catch (err) {
       console.error("Camera error:", err);
@@ -197,27 +264,18 @@ export const UploadBiomarkerReportModal: React.FC<
     }
   };
 
-  // Extract / populate biomarkers from uploaded report
-  const simulateExtractBiomarkers = async (fileName: string) => {
-    setAnalyzingFile(true);
-    // Brief realistic parsing latency
-    setTimeout(() => {
-      setAnalyzingFile(false);
-      // Auto-populate clean validated numbers
-      const next: Record<string, string> = {};
-      LONGEVITY_9_BIOMARKERS.forEach((b) => {
-        next[b.id] = String(DEMO_HEALTHY_BIOMARKERS[b.id] ?? b.defaultValue);
-      });
-      setValues(next);
-      Alert.alert(
-        "Report Processed 📄",
-        `Extracted the 9 Longevity biomarkers from "${fileName}". Please verify the values below and tap "Calculate Biological Age".`
-      );
-    }, 1200);
-  };
-
   // Submit & Calculate
-  const handleCalculateAndUnlock = () => {
+  const handleCalculateAndUnlock = async () => {
+    Keyboard.dismiss();
+    const effectiveAge = parseFloat(ageInput);
+    if (isNaN(effectiveAge) || effectiveAge < 12 || effectiveAge > 110) {
+      Alert.alert(
+        "Age Required",
+        "Please enter your chronological age (between 12 and 110) to compute PhenoAge."
+      );
+      return;
+    }
+
     const parsedNumbers: Record<string, number> = {};
     for (const b of LONGEVITY_9_BIOMARKERS) {
       const raw = parseFloat(values[b.id]);
@@ -233,16 +291,37 @@ export const UploadBiomarkerReportModal: React.FC<
 
     setSubmitting(true);
     try {
+      let uploadedFileUrl: string | undefined;
+      if (selectedUri && selectedFileName) {
+        try {
+          const uploadRes = await uploadToCloudinary(
+            {
+              uri: selectedUri,
+              name: selectedFileName,
+              mimeType: selectedMimeType,
+            },
+            { folder: "longevity-biomarkers" }
+          );
+          uploadedFileUrl = uploadRes.secureUrl;
+        } catch (uploadErr) {
+          console.warn("Lab file upload notice (continuing with values):", uploadErr);
+        }
+      }
+
       const result: PhenoAgeResult = calculateLevinePhenoAge(
-        chronoAge,
+        effectiveAge,
         parsedNumbers
       );
 
-      onReportSuccess({
+      await onReportSuccess({
+        chronoAge: effectiveAge,
         bioAge: result.bioAge,
         paceOfAging: result.paceOfAging,
+        mortalityScorePercent: result.mortalityScorePercent,
+        riskCategory: result.riskCategory,
         biomarkers: parsedNumbers,
-        fileName: selectedFileName || "Clinical_Lab_Report.pdf",
+        fileName: selectedFileName || "Manual_Lab_Entry",
+        fileUrl: uploadedFileUrl,
       });
 
       onClose();
@@ -257,7 +336,7 @@ export const UploadBiomarkerReportModal: React.FC<
           isYounger
             ? `Fantastic! You are biologically ${Math.abs(diff)} years younger than your calendar age.`
             : `Your biological age is ${diff} years above calendar age. Target the highlighted out-of-range biomarkers to reverse this.`
-        }\n\nYour Epigenetic Biological Age Clock is now active on your dashboard!`,
+        }\n\nYour Epigenetic Biological Age Clock is now saved to your profile!`,
         [{ text: "View Biological Clock" }]
       );
     } catch (err: any) {
@@ -273,36 +352,75 @@ export const UploadBiomarkerReportModal: React.FC<
       visible={visible}
       animationType="slide"
       transparent
+      statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
-          {/* Header */}
-          <View style={styles.headerRow}>
-            <View style={styles.headerTitleGroup}>
-              <View style={styles.headerBadge}>
-                <Ionicons name="document-attach" size={13} color="#059669" />
-                <Text style={styles.headerBadgeText}>REPORT & BIOMARKER INPUT</Text>
-              </View>
-              <Text style={styles.modalTitle}>Upload Lab Report</Text>
-              <Text style={styles.modalSubtitle}>
-                Verify the 9 biomarkers to calculate your biological age clock
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.closeBtn}
-              onPress={onClose}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="close" size={20} color="#64748B" />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            style={styles.scrollArea}
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
+      <View
+        style={styles.modalOverlay}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          setOverlayHeight(h);
+          if (h > closedOverlayHeightRef.current) {
+            closedOverlayHeightRef.current = h;
+          }
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={[
+            styles.keyboardAvoidWrap,
+            androidExtraKeyboardPad > 0 && {
+              paddingBottom: androidExtraKeyboardPad,
+            },
+          ]}
+        >
+          <Pressable style={styles.backdropDismissArea} onPress={Keyboard.dismiss} />
+          <View
+            style={[
+              styles.modalContent,
+              {
+                maxHeight: availableSheetMaxHeight,
+                paddingBottom: sheetBottomPadding,
+                paddingLeft: Math.max(insets.left, 20),
+                paddingRight: Math.max(insets.right, 20),
+              },
+            ]}
           >
+            {/* Header */}
+            <View style={styles.headerRow}>
+              <View style={styles.headerTitleGroup}>
+                <View style={styles.headerBadge}>
+                  <Ionicons name="document-attach" size={13} color="#059669" />
+                  <Text style={styles.headerBadgeText}>REPORT & BIOMARKER INPUT</Text>
+                </View>
+                <Text style={styles.modalTitle}>Upload Lab Report</Text>
+                <Text style={styles.modalSubtitle}>
+                  Attach your lab report and enter the 9 biomarker values from your test
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.closeBtn}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  onClose();
+                }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="close" size={20} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              ref={scrollViewRef}
+              style={styles.scrollArea}
+              contentContainerStyle={[
+                styles.scrollContent,
+                keyboardHeight > 0 && { paddingBottom: 32 },
+              ]}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
             {/* Upload Action Tiles */}
             <View style={styles.uploadTilesRow}>
               <TouchableOpacity
@@ -349,40 +467,49 @@ export const UploadBiomarkerReportModal: React.FC<
                     {selectedFileName}
                   </Text>
                   <Text style={styles.selectedFileStatus}>
-                    {analyzingFile
-                      ? "Extracting 9 longevity biomarkers..."
-                      : "Values populated below. Review and edit as needed."}
+                    Lab document attached. Enter your 9 biomarker values from the report below.
                   </Text>
                 </View>
-                {analyzingFile && (
-                  <ActivityIndicator size="small" color="#4F46E5" />
-                )}
               </View>
             )}
 
-            {/* Quick Demo Fill Presets */}
-            <View style={styles.presetSection}>
-              <Text style={styles.presetLabel}>Quick Demo Presets:</Text>
-              <View style={styles.presetBtnsRow}>
-                <TouchableOpacity
-                  style={styles.presetBtn}
-                  onPress={() => handleFillDemo("healthy")}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="sparkles" size={12} color="#059669" />
-                  <Text style={styles.presetBtnText}>Optimal Biomarkers</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.presetBtn, { borderColor: "#FDE68A" }]}
-                  onPress={() => handleFillDemo("elevated")}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="speedometer" size={12} color="#D97706" />
-                  <Text style={[styles.presetBtnText, { color: "#D97706" }]}>
-                    Elevated Biomarkers
-                  </Text>
-                </TouchableOpacity>
+            {/* Chronological Age Input */}
+            <View
+              style={styles.biomarkerInputCard}
+              onLayout={(e) => {
+                fieldYMapRef.current.age = e.nativeEvent.layout.y;
+              }}
+            >
+              <View style={styles.biomarkerCardHeader}>
+                <View style={styles.markerTitleRow}>
+                  <View style={styles.badgeNum}>
+                    <Ionicons name="person-outline" size={12} color="#4F46E5" />
+                  </View>
+                  <View>
+                    <Text style={styles.markerName}>Chronological Age</Text>
+                    <Text style={styles.markerTest}>
+                      Required for PhenoAge calculation
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <View style={styles.inputAndRangeRow}>
+                <View style={styles.inputBoxContainer}>
+                  <TextInput
+                    style={styles.biomarkerTextInput}
+                    value={ageInput}
+                    onChangeText={setAgeInput}
+                    onFocus={() => scrollToField("age", 0)}
+                    keyboardType="numeric"
+                    placeholder="Enter age"
+                    placeholderTextColor="#94A3B8"
+                  />
+                  <Text style={styles.inputUnitText}>yrs</Text>
+                </View>
+                <View style={styles.normalRangeBox}>
+                  <Text style={styles.normalRangeLabel}>Calendar Age:</Text>
+                  <Text style={styles.normalRangeValue}>12 – 110 yrs</Text>
+                </View>
               </View>
             </View>
 
@@ -396,13 +523,24 @@ export const UploadBiomarkerReportModal: React.FC<
               </Text>
             </View>
 
-            <View style={styles.biomarkersFormContainer}>
+            <View
+              style={styles.biomarkersFormContainer}
+              onLayout={(e) => {
+                biomarkersContainerYRef.current = e.nativeEvent.layout.y;
+              }}
+            >
               {LONGEVITY_9_BIOMARKERS.map((b) => {
                 const numVal = parseFloat(values[b.id]);
                 const st = getBiomarkerStatus(b.id, numVal);
 
                 return (
-                  <View key={b.id} style={styles.biomarkerInputCard}>
+                  <View
+                    key={b.id}
+                    style={styles.biomarkerInputCard}
+                    onLayout={(e) => {
+                      fieldYMapRef.current[b.id] = e.nativeEvent.layout.y;
+                    }}
+                  >
                     {/* Top Row: Number, Name, Test */}
                     <View style={styles.biomarkerCardHeader}>
                       <View style={styles.markerTitleRow}>
@@ -439,6 +577,9 @@ export const UploadBiomarkerReportModal: React.FC<
                           style={styles.biomarkerTextInput}
                           value={values[b.id]}
                           onChangeText={(txt) => handleUpdateValue(b.id, txt)}
+                          onFocus={() =>
+                            scrollToField(b.id, biomarkersContainerYRef.current)
+                          }
                           keyboardType="numeric"
                           placeholder={String(b.defaultValue)}
                           placeholderTextColor="#94A3B8"
@@ -463,7 +604,10 @@ export const UploadBiomarkerReportModal: React.FC<
           <View style={styles.footerRow}>
             <TouchableOpacity
               style={styles.cancelBtn}
-              onPress={onClose}
+              onPress={() => {
+                Keyboard.dismiss();
+                onClose();
+              }}
               activeOpacity={0.7}
             >
               <Text style={styles.cancelBtnText}>Close</Text>
@@ -495,6 +639,7 @@ export const UploadBiomarkerReportModal: React.FC<
             </TouchableOpacity>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -506,14 +651,22 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(15, 23, 42, 0.72)",
     justifyContent: "flex-end",
   },
+  backdropDismissArea: {
+    flex: 1,
+    minHeight: 16,
+  },
+  keyboardAvoidWrap: {
+    flex: 1,
+    width: "100%",
+    justifyContent: "flex-end",
+  },
   modalContent: {
     backgroundColor: "#FFFFFF",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    maxHeight: "92%",
     paddingTop: 20,
     paddingHorizontal: 20,
-    paddingBottom: 28,
+    overflow: "hidden",
   },
   headerRow: {
     flexDirection: "row",
@@ -522,6 +675,7 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: "#F1F5F9",
+    flexShrink: 0,
   },
   headerTitleGroup: {
     flex: 1,
@@ -562,6 +716,7 @@ const styles = StyleSheet.create({
   },
   scrollArea: {
     marginTop: 12,
+    flexShrink: 1,
   },
   scrollContent: {
     paddingBottom: 16,
@@ -784,6 +939,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: "#F1F5F9",
+    flexShrink: 0,
   },
   cancelBtn: {
     paddingVertical: 12,

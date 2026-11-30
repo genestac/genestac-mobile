@@ -17,18 +17,23 @@ import {
   HbA1cGoalData,
   CardioRiskFactors,
   calculateASCVD,
+  getLocalDateStr,
+  addDaysToLocalDateStr,
+  computeDaysRemaining,
 } from "@/lib/heartDiabetes";
 
 interface HbA1cCardioRiskCardProps {
-  goalData: HbA1cGoalData;
-  cardioFactors: CardioRiskFactors;
-  onUpdateGoal: (updated: Partial<HbA1cGoalData>) => void;
+  goalData: HbA1cGoalData | null;
+  cardioFactors: CardioRiskFactors | null;
+  latestSystolicBP?: number | null;
+  onUpdateGoal: (updated: HbA1cGoalData) => void;
   onUpdateFactors: (factors: CardioRiskFactors) => void;
 }
 
 export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
   goalData,
   cardioFactors,
+  latestSystolicBP,
   onUpdateGoal,
   onUpdateFactors,
 }) => {
@@ -37,33 +42,43 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
 
   // HbA1c form state
   const [inputCurrent, setInputCurrent] = useState(
-    goalData.currentHbA1c.toString()
+    goalData ? goalData.currentHbA1c.toString() : ""
   );
   const [inputTarget, setInputTarget] = useState(
-    goalData.targetHbA1c.toString()
+    goalData ? goalData.targetHbA1c.toString() : ""
   );
 
-  // Cardio factors form state
-  const [factorsDraft, setFactorsDraft] = useState<CardioRiskFactors>({
-    ...cardioFactors,
-  });
+  // Cardio factors form draft state (string inputs avoid snap-back defaults during editing)
+  const [ageInput, setAgeInput] = useState("");
+  const [genderInput, setGenderInput] = useState<"male" | "female">("male");
+  const [sysInput, setSysInput] = useState("");
+  const [cholInput, setCholInput] = useState("");
+  const [hdlInput, setHdlInput] = useState("");
+  const [smokerInput, setSmokerInput] = useState(false);
+  const [diabetesInput, setDiabetesInput] = useState(false);
+  const [bpMedsInput, setBpMedsInput] = useState(false);
 
-  const ascvd = calculateASCVD(cardioFactors);
+  const ascvd = cardioFactors ? calculateASCVD(cardioFactors) : null;
 
-  // Calculate HbA1c progress:
-  // Baseline (e.g. 7.4) -> Target (e.g. 5.7). Current (e.g. 6.8).
-  // Achieved reduction = 7.4 - 6.8 = 0.6. Total needed = 7.4 - 5.7 = 1.7.
-  const baseline = Math.max(goalData.baselineHbA1c, goalData.currentHbA1c);
-  const totalReductionNeeded = Math.max(0.1, baseline - goalData.targetHbA1c);
-  const achievedReduction = Math.max(0, baseline - goalData.currentHbA1c);
-  const progressPercent = Math.min(
-    100,
-    Math.max(0, Math.round((achievedReduction / totalReductionNeeded) * 100))
-  );
+  const baseline = goalData
+    ? Math.max(goalData.baselineHbA1c, goalData.currentHbA1c)
+    : 0;
+  const totalReductionNeeded = goalData
+    ? Math.max(0.1, baseline - goalData.targetHbA1c)
+    : 0.1;
+  const achievedReduction = goalData
+    ? Math.max(0, baseline - goalData.currentHbA1c)
+    : 0;
+  const progressPercent = goalData
+    ? Math.min(
+        100,
+        Math.max(0, Math.round((achievedReduction / totalReductionNeeded) * 100))
+      )
+    : 0;
 
-  const deltaToGoal = Math.round(
-    (goalData.currentHbA1c - goalData.targetHbA1c) * 10
-  ) / 10;
+  const deltaToGoal = goalData
+    ? Math.round((goalData.currentHbA1c - goalData.targetHbA1c) * 10) / 10
+    : 0;
 
   const getHbA1cZoneInfo = (val: number) => {
     if (val < 5.7) {
@@ -87,31 +102,113 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
     };
   };
 
-  const currentZone = getHbA1cZoneInfo(goalData.currentHbA1c);
+  const currentZone = goalData ? getHbA1cZoneInfo(goalData.currentHbA1c) : null;
+
+  const handleOpenHbA1cModal = () => {
+    setInputCurrent(goalData ? goalData.currentHbA1c.toString() : "");
+    setInputTarget(goalData ? goalData.targetHbA1c.toString() : "");
+    setHba1cModalVisible(true);
+  };
+
+  const handleOpenRiskModal = () => {
+    if (cardioFactors) {
+      setAgeInput(cardioFactors.age.toString());
+      setGenderInput(cardioFactors.gender);
+      setSysInput(cardioFactors.systolicBP.toString());
+      setCholInput(cardioFactors.totalCholesterol.toString());
+      setHdlInput(cardioFactors.hdlCholesterol.toString());
+      setSmokerInput(cardioFactors.isSmoker);
+      setDiabetesInput(cardioFactors.hasDiabetes);
+      setBpMedsInput(cardioFactors.onBPMeds);
+    } else {
+      setAgeInput("");
+      setGenderInput("male");
+      setSysInput(latestSystolicBP ? latestSystolicBP.toString() : "");
+      setCholInput("");
+      setHdlInput("");
+      setSmokerInput(false);
+      setDiabetesInput(false);
+      setBpMedsInput(false);
+    }
+    setRiskModalVisible(true);
+  };
 
   const handleSaveHbA1c = () => {
     const cur = parseFloat(inputCurrent);
     const tar = parseFloat(inputTarget);
     if (isNaN(cur) || cur < 4.0 || cur > 15.0) {
-      Alert.alert("Invalid Value", "Please enter current HbA1c between 4.0% and 15.0%.");
+      Alert.alert(
+        "Invalid Value",
+        "Please enter current HbA1c between 4.0% and 15.0%."
+      );
       return;
     }
     if (isNaN(tar) || tar < 4.5 || tar > 8.0) {
-      Alert.alert("Invalid Goal", "Please enter target HbA1c between 4.5% and 8.0%.");
+      Alert.alert(
+        "Invalid Goal",
+        "Please enter target HbA1c between 4.5% and 8.0%."
+      );
       return;
     }
+
+    const lastTestedDate = getLocalDateStr();
+    const goalTargetDate =
+      goalData?.goalTargetDate || addDaysToLocalDateStr(90);
 
     onUpdateGoal({
       currentHbA1c: cur,
       targetHbA1c: tar,
-      lastTestedDate: new Date().toISOString().split("T")[0],
+      baselineHbA1c: goalData ? goalData.baselineHbA1c : cur,
+      lastTestedDate,
+      goalTargetDate,
+      daysRemaining: computeDaysRemaining(goalTargetDate),
     });
 
     setHba1cModalVisible(false);
   };
 
   const handleSaveRisk = () => {
-    onUpdateFactors(factorsDraft);
+    const age = parseInt(ageInput, 10);
+    const systolicBP = parseInt(sysInput, 10);
+    const totalCholesterol = parseInt(cholInput, 10);
+    const hdlCholesterol = parseInt(hdlInput, 10);
+
+    if (isNaN(age) || age < 18 || age > 110) {
+      Alert.alert("Invalid Age", "Please enter patient age between 18 and 110.");
+      return;
+    }
+    if (isNaN(systolicBP) || systolicBP < 70 || systolicBP > 260) {
+      Alert.alert(
+        "Invalid Systolic BP",
+        "Please enter systolic blood pressure between 70 and 260 mmHg."
+      );
+      return;
+    }
+    if (isNaN(totalCholesterol) || totalCholesterol < 80 || totalCholesterol > 500) {
+      Alert.alert(
+        "Invalid Total Cholesterol",
+        "Please enter total cholesterol between 80 and 500 mg/dL."
+      );
+      return;
+    }
+    if (isNaN(hdlCholesterol) || hdlCholesterol < 15 || hdlCholesterol > 150) {
+      Alert.alert(
+        "Invalid HDL Cholesterol",
+        "Please enter HDL cholesterol between 15 and 150 mg/dL."
+      );
+      return;
+    }
+
+    onUpdateFactors({
+      age,
+      gender: genderInput,
+      systolicBP,
+      totalCholesterol,
+      hdlCholesterol,
+      isSmoker: smokerInput,
+      hasDiabetes: diabetesInput,
+      onBPMeds: bpMedsInput,
+    });
     setRiskModalVisible(false);
   };
 
@@ -134,81 +231,89 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
       <View style={styles.actionButtonRow}>
         <TouchableOpacity
           style={styles.hba1cBtn}
-          onPress={() => {
-            setInputCurrent(goalData.currentHbA1c.toString());
-            setInputTarget(goalData.targetHbA1c.toString());
-            setHba1cModalVisible(true);
-          }}
+          onPress={handleOpenHbA1cModal}
           activeOpacity={0.8}
         >
           <Ionicons name="create-outline" size={15} color="#7C3AED" />
-          <Text style={styles.hba1cBtnText}>Update Glycemic</Text>
+          <Text style={styles.hba1cBtnText}>
+            {goalData ? "Update Glycemic" : "Set HbA1c Goal"}
+          </Text>
         </TouchableOpacity>
       </View>
 
-      {/* HbA1c Hero Box */}
-      <View style={styles.hba1cHeroBox}>
-        <View style={styles.hba1cValuesRow}>
-          <View>
-            <Text style={styles.valSubLabel}>Latest Test Result</Text>
-            <View style={styles.numRow}>
-              <Text style={[styles.valBig, { color: currentZone.color }]}>
-                {goalData.currentHbA1c}%
-              </Text>
-              <View
-                style={[styles.zoneBadgeMini, { backgroundColor: currentZone.color }]}
-              >
-                <Text style={styles.zoneBadgeMiniText}>{currentZone.label}</Text>
+      {/* HbA1c Hero Box or Empty State */}
+      {goalData && currentZone ? (
+        <View style={styles.hba1cHeroBox}>
+          <View style={styles.hba1cValuesRow}>
+            <View>
+              <Text style={styles.valSubLabel}>Latest Test Result</Text>
+              <View style={styles.numRow}>
+                <Text style={[styles.valBig, { color: currentZone.color }]}>
+                  {goalData.currentHbA1c}%
+                </Text>
+                <View
+                  style={[styles.zoneBadgeMini, { backgroundColor: currentZone.color }]}
+                >
+                  <Text style={styles.zoneBadgeMiniText}>{currentZone.label}</Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.targetCol}>
+              <Text style={styles.valSubLabel}>90-Day Goal</Text>
+              <View style={styles.targetBadge}>
+                <Ionicons name="flag" size={13} color="#059669" />
+                <Text style={styles.targetText}>{goalData.targetHbA1c}%</Text>
               </View>
             </View>
           </View>
 
-          <View style={styles.targetCol}>
-            <Text style={styles.valSubLabel}>90-Day Goal</Text>
-            <View style={styles.targetBadge}>
-              <Ionicons name="flag" size={13} color="#059669" />
-              <Text style={styles.targetText}>{goalData.targetHbA1c}%</Text>
+          {/* PROGRESS BAR */}
+          <View style={styles.progressBarWrapper}>
+            <View style={styles.progressHeaderRow}>
+              <Text style={styles.progressLabel}>
+                {deltaToGoal > 0 ? (
+                  <Text style={{ color: "#7C3AED", fontWeight: "800" }}>
+                    -{deltaToGoal}% to reach {goalData.targetHbA1c}% target
+                  </Text>
+                ) : (
+                  <Text style={{ color: "#10B981", fontWeight: "800" }}>
+                    🎉 Goal Achieved! ({goalData.currentHbA1c}%)
+                  </Text>
+                )}
+              </Text>
+              <Text style={styles.progressPercentText}>{progressPercent}% Progress</Text>
+            </View>
+
+            <View style={styles.progressTrack}>
+              <View
+                style={[
+                  styles.progressFill,
+                  {
+                    width: `${Math.max(8, progressPercent)}%`,
+                    backgroundColor: currentZone.color,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.progressFootRow}>
+              <Text style={styles.progressFoot}>Baseline: {goalData.baselineHbA1c}%</Text>
+              <Text style={styles.progressFoot}>
+                📅 {goalData.daysRemaining} days remaining in cycle
+              </Text>
             </View>
           </View>
         </View>
-
-        {/* PROGRESS BAR */}
-        <View style={styles.progressBarWrapper}>
-          <View style={styles.progressHeaderRow}>
-            <Text style={styles.progressLabel}>
-              {deltaToGoal > 0 ? (
-                <Text style={{ color: "#7C3AED", fontWeight: "800" }}>
-                  -{deltaToGoal}% to reach {goalData.targetHbA1c}% target
-                </Text>
-              ) : (
-                <Text style={{ color: "#10B981", fontWeight: "800" }}>
-                  🎉 Goal Achieved! ({goalData.currentHbA1c}%)
-                </Text>
-              )}
-            </Text>
-            <Text style={styles.progressPercentText}>{progressPercent}% Progress</Text>
-          </View>
-
-          <View style={styles.progressTrack}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  width: `${Math.max(8, progressPercent)}%`,
-                  backgroundColor: currentZone.color,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.progressFootRow}>
-            <Text style={styles.progressFoot}>Baseline: {goalData.baselineHbA1c}%</Text>
-            <Text style={styles.progressFoot}>
-              📅 {goalData.daysRemaining} days remaining in cycle
-            </Text>
-          </View>
+      ) : (
+        <View style={styles.emptySetupBox}>
+          <Ionicons name="ribbon-outline" size={22} color="#7C3AED" />
+          <Text style={styles.emptySetupTitle}>No HbA1c Lab Goal Set Yet</Text>
+          <Text style={styles.emptySetupSub}>
+            Enter your latest lab HbA1c and target percentage to start a 90-day glycemic remission cycle.
+          </Text>
         </View>
-      </View>
+      )}
 
       {/* SECTION 2: CARDIOVASCULAR 10-YEAR RISK SCORE */}
       <View style={[styles.headerRow, { marginTop: 16, marginBottom: 8 }]}>
@@ -229,60 +334,69 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
       <View style={styles.actionButtonRow}>
         <TouchableOpacity
           style={styles.riskBtn}
-          onPress={() => {
-            setFactorsDraft({ ...cardioFactors });
-            setRiskModalVisible(true);
-          }}
+          onPress={handleOpenRiskModal}
           activeOpacity={0.8}
         >
           <Ionicons name="options-outline" size={15} color="#DC2626" />
-          <Text style={styles.riskBtnText}>Customise</Text>
+          <Text style={styles.riskBtnText}>
+            {cardioFactors ? "Customise" : "Calculate Risk"}
+          </Text>
         </TouchableOpacity>
       </View>
 
-      {/* ASCVD Score Card */}
-      <View style={[styles.riskCard, { borderColor: ascvd.color + "40" }]}>
-        <View style={styles.riskMainRow}>
-          <Text style={styles.riskSubLabel}>10-Year Atherosclerotic CVD Risk</Text>
-          <View style={styles.riskScoreRow}>
-            <Text style={[styles.riskScoreBig, { color: ascvd.color }]}>
-              {ascvd.scorePercent}%
-            </Text>
-            <View
-              style={[styles.riskCategoryBadge, { backgroundColor: ascvd.color }]}
-            >
-              <Text style={styles.riskCategoryText}>{ascvd.categoryLabel}</Text>
+      {/* ASCVD Score Card or Empty State */}
+      {cardioFactors && ascvd ? (
+        <View style={[styles.riskCard, { borderColor: ascvd.color + "40" }]}>
+          <View style={styles.riskMainRow}>
+            <Text style={styles.riskSubLabel}>10-Year Atherosclerotic CVD Risk</Text>
+            <View style={styles.riskScoreRow}>
+              <Text style={[styles.riskScoreBig, { color: ascvd.color }]}>
+                {ascvd.scorePercent}%
+              </Text>
+              <View
+                style={[styles.riskCategoryBadge, { backgroundColor: ascvd.color }]}
+              >
+                <Text style={styles.riskCategoryText}>{ascvd.categoryLabel}</Text>
+              </View>
             </View>
           </View>
-        </View>
 
-        {/* Quick Factor Chips on Next Line */}
-        <View style={styles.factorChipsRow}>
-          <View style={styles.factorChip}>
-            <Text style={styles.factorChipLabel}>Age:</Text>
-            <Text style={styles.factorChipVal}>{cardioFactors.age}y</Text>
-          </View>
-          <View style={styles.factorChip}>
-            <Text style={styles.factorChipLabel}>BP:</Text>
-            <Text style={styles.factorChipVal}>{cardioFactors.systolicBP} mmHg</Text>
-          </View>
-          <View style={styles.factorChip}>
-            <Text style={styles.factorChipLabel}>Cholesterol:</Text>
-            <Text style={styles.factorChipVal}>{cardioFactors.totalCholesterol} mg</Text>
-          </View>
-        </View>
-
-        {/* Clinical Recommendations */}
-        <View style={styles.recContainer}>
-          <Text style={styles.recTitle}>Physician Care Guidelines:</Text>
-          {ascvd.recommendations.map((rec, idx) => (
-            <View key={idx} style={styles.recItemRow}>
-              <Ionicons name="checkmark-circle" size={13} color={ascvd.color} />
-              <Text style={styles.recText}>{rec}</Text>
+          {/* Quick Factor Chips on Next Line */}
+          <View style={styles.factorChipsRow}>
+            <View style={styles.factorChip}>
+              <Text style={styles.factorChipLabel}>Age:</Text>
+              <Text style={styles.factorChipVal}>{cardioFactors.age}y</Text>
             </View>
-          ))}
+            <View style={styles.factorChip}>
+              <Text style={styles.factorChipLabel}>BP:</Text>
+              <Text style={styles.factorChipVal}>{cardioFactors.systolicBP} mmHg</Text>
+            </View>
+            <View style={styles.factorChip}>
+              <Text style={styles.factorChipLabel}>Cholesterol:</Text>
+              <Text style={styles.factorChipVal}>{cardioFactors.totalCholesterol} mg</Text>
+            </View>
+          </View>
+
+          {/* Clinical Recommendations */}
+          <View style={styles.recContainer}>
+            <Text style={styles.recTitle}>Physician Care Guidelines:</Text>
+            {ascvd.recommendations.map((rec, idx) => (
+              <View key={idx} style={styles.recItemRow}>
+                <Ionicons name="checkmark-circle" size={13} color={ascvd.color} />
+                <Text style={styles.recText}>{rec}</Text>
+              </View>
+            ))}
+          </View>
         </View>
-      </View>
+      ) : (
+        <View style={styles.emptySetupBox}>
+          <Ionicons name="heart-outline" size={22} color="#DC2626" />
+          <Text style={styles.emptySetupTitle}>ASCVD Risk Not Calculated Yet</Text>
+          <Text style={styles.emptySetupSub}>
+            Tap "Calculate Risk" above and enter your age, systolic BP, and cholesterol labs to compute your 10-year cardiovascular risk score.
+          </Text>
+        </View>
+      )}
 
       {/* MODAL 1: UPDATE HbA1c */}
       <Modal
@@ -365,28 +479,60 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
               <Text style={styles.factorLabel}>Patient Age</Text>
               <TextInput
                 style={styles.factorInput}
-                value={factorsDraft.age.toString()}
-                onChangeText={(t) =>
-                  setFactorsDraft((prev) => ({
-                    ...prev,
-                    age: parseInt(t, 10) || 40,
-                  }))
-                }
+                value={ageInput}
+                onChangeText={setAgeInput}
+                placeholder="48"
+                placeholderTextColor="#94A3B8"
                 keyboardType="numeric"
               />
+            </View>
+
+            <View style={styles.switchRow}>
+              <Text style={styles.factorLabel}>Biological Sex</Text>
+              <View style={styles.genderToggleRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.genderChip,
+                    genderInput === "male" && styles.genderChipActive,
+                  ]}
+                  onPress={() => setGenderInput("male")}
+                >
+                  <Text
+                    style={[
+                      styles.genderChipText,
+                      genderInput === "male" && styles.genderChipTextActive,
+                    ]}
+                  >
+                    Male
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.genderChip,
+                    genderInput === "female" && styles.genderChipActive,
+                  ]}
+                  onPress={() => setGenderInput("female")}
+                >
+                  <Text
+                    style={[
+                      styles.genderChipText,
+                      genderInput === "female" && styles.genderChipTextActive,
+                    ]}
+                  >
+                    Female
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.factorRowInput}>
               <Text style={styles.factorLabel}>Systolic BP (mmHg)</Text>
               <TextInput
                 style={styles.factorInput}
-                value={factorsDraft.systolicBP.toString()}
-                onChangeText={(t) =>
-                  setFactorsDraft((prev) => ({
-                    ...prev,
-                    systolicBP: parseInt(t, 10) || 120,
-                  }))
-                }
+                value={sysInput}
+                onChangeText={setSysInput}
+                placeholder="120"
+                placeholderTextColor="#94A3B8"
                 keyboardType="numeric"
               />
             </View>
@@ -395,13 +541,10 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
               <Text style={styles.factorLabel}>Total Cholesterol (mg/dL)</Text>
               <TextInput
                 style={styles.factorInput}
-                value={factorsDraft.totalCholesterol.toString()}
-                onChangeText={(t) =>
-                  setFactorsDraft((prev) => ({
-                    ...prev,
-                    totalCholesterol: parseInt(t, 10) || 190,
-                  }))
-                }
+                value={cholInput}
+                onChangeText={setCholInput}
+                placeholder="190"
+                placeholderTextColor="#94A3B8"
                 keyboardType="numeric"
               />
             </View>
@@ -410,25 +553,29 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
               <Text style={styles.factorLabel}>HDL Cholesterol (mg/dL)</Text>
               <TextInput
                 style={styles.factorInput}
-                value={factorsDraft.hdlCholesterol.toString()}
-                onChangeText={(t) =>
-                  setFactorsDraft((prev) => ({
-                    ...prev,
-                    hdlCholesterol: parseInt(t, 10) || 45,
-                  }))
-                }
+                value={hdlInput}
+                onChangeText={setHdlInput}
+                placeholder="45"
+                placeholderTextColor="#94A3B8"
                 keyboardType="numeric"
               />
             </View>
 
             {/* Switches */}
             <View style={styles.switchRow}>
+              <Text style={styles.factorLabel}>On BP Medication</Text>
+              <Switch
+                value={bpMedsInput}
+                onValueChange={setBpMedsInput}
+                trackColor={{ false: "#CBD5E1", true: "#0284C7" }}
+              />
+            </View>
+
+            <View style={styles.switchRow}>
               <Text style={styles.factorLabel}>Current Smoker</Text>
               <Switch
-                value={factorsDraft.isSmoker}
-                onValueChange={(val) =>
-                  setFactorsDraft((prev) => ({ ...prev, isSmoker: val }))
-                }
+                value={smokerInput}
+                onValueChange={setSmokerInput}
                 trackColor={{ false: "#CBD5E1", true: "#DC2626" }}
               />
             </View>
@@ -436,10 +583,8 @@ export const HbA1cCardioRiskCard: React.FC<HbA1cCardioRiskCardProps> = ({
             <View style={styles.switchRow}>
               <Text style={styles.factorLabel}>Diagnosed Diabetes</Text>
               <Switch
-                value={factorsDraft.hasDiabetes}
-                onValueChange={(val) =>
-                  setFactorsDraft((prev) => ({ ...prev, hasDiabetes: val }))
-                }
+                value={diabetesInput}
+                onValueChange={setDiabetesInput}
                 trackColor={{ false: "#CBD5E1", true: "#DC2626" }}
               />
             </View>
@@ -840,5 +985,51 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: "#FFFFFF",
+  },
+  emptySetupBox: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    padding: 16,
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 8,
+  },
+  emptySetupTitle: {
+    fontSize: 13.5,
+    fontWeight: "800",
+    color: "#0F172A",
+    textAlign: "center",
+  },
+  emptySetupSub: {
+    fontSize: 11.5,
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 16,
+  },
+  genderToggleRow: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  genderChip: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+  },
+  genderChipActive: {
+    backgroundColor: "#FEE2E2",
+    borderColor: "#DC2626",
+  },
+  genderChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#475569",
+  },
+  genderChipTextActive: {
+    color: "#DC2626",
   },
 });

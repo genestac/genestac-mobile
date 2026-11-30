@@ -116,10 +116,8 @@ export function DailyRegrowthProtocolCard({
             <Ionicons name="checkbox-outline" size={18} color="#EC4899" />
           </View>
           <View>
-            <Text style={styles.cardTitle}>Daily Regrowth Protocol</Text>
-            <Text style={styles.cardSubtitle}>
-              Multi-modality follicular stimulation regimen
-            </Text>
+            <Text style={styles.cardTitle}>Daily Regrowth</Text>
+           
           </View>
         </View>
 
@@ -153,7 +151,16 @@ export function DailyRegrowthProtocolCard({
       </View>
 
       {/* Protocol Checklist Items */}
-      <View style={styles.itemsList}>
+      {items.length === 0 ? (
+        <View style={styles.emptyItemsBox}>
+          <Ionicons name="checkbox-outline" size={28} color="#94A3B8" />
+          <Text style={styles.emptyItemsTitle}>No Active Regimen Items</Text>
+          <Text style={styles.emptyItemsDesc}>
+            Select a clinical hair restoration protocol above to unlock your prescribed daily regrowth checklist.
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.itemsList}>
         {items.map((item) => {
           const color = getItemColor(item.key);
           const isExpanded = activeExpandedId === item.id;
@@ -315,7 +322,8 @@ export function DailyRegrowthProtocolCard({
             </View>
           );
         })}
-      </View>
+        </View>
+      )}
 
       {/* Bottom Adherence Note */}
       <View style={styles.adherenceFooter}>
@@ -333,9 +341,8 @@ export function DailyRegrowthProtocolCard({
 const styles = StyleSheet.create({
   cardContainer: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 20,
+    borderRadius: 16,
     padding: 16,
-    marginHorizontal: 16,
     marginBottom: 16,
     borderWidth: 1,
     borderColor: "#FCE7F3",
@@ -630,6 +637,29 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     color: "#831843",
     lineHeight: 15,
+  },
+  emptyItemsBox: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    backgroundColor: "#F8FAFC",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderStyle: "dashed",
+    gap: 6,
+  },
+  emptyItemsTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#334155",
+  },
+  emptyItemsDesc: {
+    fontSize: 11,
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 16,
   },
   adherenceFooter: {
     flexDirection: "row",

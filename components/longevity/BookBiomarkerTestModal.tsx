@@ -1,5 +1,5 @@
 // components/longevity/BookBiomarkerTestModal.tsx
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -10,7 +10,13 @@ import {
   TextInput,
   ActivityIndicator,
   Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeLinearGradient as LinearGradient } from "@/components/ui/SafeLinearGradient";
 import { supabase } from "@/lib/supabase";
@@ -31,7 +37,7 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
   onBookingSuccess,
   initialName = "",
   initialPhone = "",
-  initialAge = "38",
+  initialAge = "",
 }) => {
   const [collectionType, setCollectionType] = useState<"home" | "lab">("home");
   const [name, setName] = useState(initialName);
@@ -42,15 +48,86 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
   const [address, setAddress] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [showBiomarkerList, setShowBiomarkerList] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [overlayHeight, setOverlayHeight] = useState(0);
+  const closedOverlayHeightRef = useRef(0);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const fieldYMapRef = useRef<Record<string, number>>({});
+
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
 
   // Sync initial props when opened
-  React.useEffect(() => {
+  useEffect(() => {
     if (initialName && !name) setName(initialName);
     if (initialPhone && !phone) setPhone(initialPhone);
-    if (initialAge && (!age || age === "38")) setAge(initialAge);
+    if (initialAge && !age) setAge(initialAge);
   }, [initialName, initialPhone, initialAge, visible]);
 
+  // Track software keyboard visibility and height for Android & iOS Modal Dialogs
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      closedOverlayHeightRef.current = 0;
+      return;
+    }
+
+    const showEvent =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
+
+  const scrollToField = (key: string) => {
+    setTimeout(() => {
+      const y = fieldYMapRef.current[key];
+      if (typeof y === "number") {
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, y - 16),
+          animated: true,
+        });
+      }
+    }, 160);
+  };
+
+  // Detect whether Android Dialog already resized itself vs needs explicit bottom offset
+  const baseOverlayHeight =
+    closedOverlayHeightRef.current || overlayHeight || windowHeight;
+  const osResizedDelta =
+    keyboardHeight > 0 && overlayHeight > 0
+      ? Math.max(0, baseOverlayHeight - overlayHeight)
+      : 0;
+  const androidExtraKeyboardPad =
+    Platform.OS === "android" && keyboardHeight > 0
+      ? Math.max(0, keyboardHeight - osResizedDelta)
+      : 0;
+
+  const topSafeMargin = Math.max(insets.top, 20);
+  const effectiveBottomSafe = Math.max(insets.bottom, 20);
+  const sheetBottomPadding =
+    keyboardHeight > 0 ? 12 : effectiveBottomSafe + 12;
+  const availableSheetMaxHeight = Math.max(
+    300,
+    (overlayHeight || windowHeight) -
+      topSafeMargin -
+      androidExtraKeyboardPad -
+      8
+  );
+
   const handleConfirmBooking = async () => {
+    Keyboard.dismiss();
     if (!name.trim()) {
       Alert.alert("Missing Name", "Please enter your full name.");
       return;
@@ -74,6 +151,11 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
       } = await supabase.auth.getSession();
       const patientId = session?.user?.id || null;
 
+      if (!patientId) {
+        Alert.alert("Authentication Required", "Please sign in to book a biomarker test.");
+        return;
+      }
+
       const { data: staffData } = await supabase
         .from("staffs")
         .select("id")
@@ -89,7 +171,7 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
         title: "Book Test: Longevity 9-Biomarker Blood Panel (PhenoAge)",
         type: "Longevity & Anti-Aging",
         related_to: "Longevity Biomarker Test",
-        notes: `Patient: ${name.trim()}, Phone: ${phone.trim()}, Age: ${age.trim()}, Collection: ${
+        notes: `Patient: ${name.trim()}, Phone: ${phone.trim()}, Age: ${age.trim() || "N/A"}, Collection: ${
           collectionType === "home" ? "Home Sample Collection" : "Partner Diagnostic Lab"
         }, Slot: ${dateSlot} at ${timeSlot}${address.trim() ? `, Address: ${address.trim()}` : ""}`,
         plan_details: {
@@ -99,14 +181,27 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
           time_slot: timeSlot,
           patient_name: name.trim(),
           phone: phone.trim(),
-          age: age.trim(),
+          age: age.trim() || null,
           address: address.trim() || null,
         },
       };
 
-      const { error } = await supabase.from("appointments").insert([payload]);
-      if (error) {
-        console.warn("Supabase appointment insert notice:", error.message);
+      let insertResult = await supabase.from("appointments").insert([payload]);
+      if (
+        insertResult.error &&
+        (insertResult.error.code === "23503" ||
+          insertResult.error.message?.includes("foreign key"))
+      ) {
+        delete payload.doctor_id;
+        insertResult = await supabase.from("appointments").insert([payload]);
+      }
+
+      if (insertResult.error) {
+        Alert.alert(
+          "Booking Error",
+          insertResult.error.message || "Could not save booking to database. Please try again."
+        );
+        return;
       }
 
       onBookingSuccess();
@@ -119,12 +214,9 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
       );
     } catch (err: any) {
       console.error("Booking error:", err);
-      // Still allow successful local workflow even if offline
-      onBookingSuccess();
-      onClose();
       Alert.alert(
-        "Test Booked! 🩸",
-        "Your test booking is confirmed. Next step: Upload your report once lab tests are completed."
+        "Booking Error",
+        err?.message || "Failed to book biomarker test. Please check your connection and try again."
       );
     } finally {
       setSubmitting(false);
@@ -136,36 +228,75 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
       visible={visible}
       animationType="slide"
       transparent
+      statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
-          {/* Header */}
-          <View style={styles.headerRow}>
-            <View style={styles.headerTitleGroup}>
-              <View style={styles.headerBadge}>
-                <Ionicons name="flask" size={13} color="#4F46E5" />
-                <Text style={styles.headerBadgeText}>CLINICAL TEST BOOKING</Text>
-              </View>
-              <Text style={styles.modalTitle}>Book Biomarker Test</Text>
-              <Text style={styles.modalSubtitle}>
-                9-Biomarker PhenoAge blood test for cellular biological age
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.closeBtn}
-              onPress={onClose}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="close" size={20} color="#64748B" />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            style={styles.scrollArea}
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
+      <View
+        style={styles.modalOverlay}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          setOverlayHeight(h);
+          if (h > closedOverlayHeightRef.current) {
+            closedOverlayHeightRef.current = h;
+          }
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={[
+            styles.keyboardAvoidWrap,
+            androidExtraKeyboardPad > 0 && {
+              paddingBottom: androidExtraKeyboardPad,
+            },
+          ]}
+        >
+          <Pressable style={styles.backdropDismissArea} onPress={Keyboard.dismiss} />
+          <View
+            style={[
+              styles.modalContent,
+              {
+                maxHeight: availableSheetMaxHeight,
+                paddingBottom: sheetBottomPadding,
+                paddingLeft: Math.max(insets.left, 20),
+                paddingRight: Math.max(insets.right, 20),
+              },
+            ]}
           >
+            {/* Header */}
+            <View style={styles.headerRow}>
+              <View style={styles.headerTitleGroup}>
+                <View style={styles.headerBadge}>
+                  <Ionicons name="flask" size={13} color="#4F46E5" />
+                  <Text style={styles.headerBadgeText}>CLINICAL TEST BOOKING</Text>
+                </View>
+                <Text style={styles.modalTitle}>Book Biomarker Test</Text>
+                <Text style={styles.modalSubtitle}>
+                  9-Biomarker PhenoAge blood test for cellular biological age
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.closeBtn}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  onClose();
+                }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="close" size={20} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              ref={scrollViewRef}
+              style={styles.scrollArea}
+              contentContainerStyle={[
+                styles.scrollContent,
+                keyboardHeight > 0 && { paddingBottom: 32 },
+              ]}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
             {/* 9 Biomarkers Accordion Card */}
             <View style={styles.biomarkerPreviewCard}>
               <TouchableOpacity
@@ -337,24 +468,37 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
 
             {/* Contact & Personal Details */}
             <Text style={styles.sectionLabel}>Patient Details</Text>
-            <View style={styles.inputGroup}>
+            <View
+              style={styles.inputGroup}
+              onLayout={(e) => {
+                fieldYMapRef.current.name = e.nativeEvent.layout.y;
+              }}
+            >
               <Text style={styles.inputLabel}>Full Name *</Text>
               <TextInput
                 style={styles.textInput}
                 value={name}
                 onChangeText={setName}
+                onFocus={() => scrollToField("name")}
                 placeholder="Enter patient full name"
                 placeholderTextColor="#94A3B8"
+                returnKeyType="next"
               />
             </View>
 
-            <View style={styles.inputsRow}>
+            <View
+              style={styles.inputsRow}
+              onLayout={(e) => {
+                fieldYMapRef.current.contact = e.nativeEvent.layout.y;
+              }}
+            >
               <View style={[styles.inputGroup, { flex: 1.4 }]}>
                 <Text style={styles.inputLabel}>Phone Number *</Text>
                 <TextInput
                   style={styles.textInput}
                   value={phone}
                   onChangeText={setPhone}
+                  onFocus={() => scrollToField("contact")}
                   placeholder="+91 98765 43210"
                   placeholderTextColor="#94A3B8"
                   keyboardType="phone-pad"
@@ -367,6 +511,7 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
                   style={styles.textInput}
                   value={age}
                   onChangeText={setAge}
+                  onFocus={() => scrollToField("contact")}
                   placeholder="38"
                   placeholderTextColor="#94A3B8"
                   keyboardType="numeric"
@@ -375,7 +520,12 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
             </View>
 
             {collectionType === "home" && (
-              <View style={styles.inputGroup}>
+              <View
+                style={styles.inputGroup}
+                onLayout={(e) => {
+                  fieldYMapRef.current.address = e.nativeEvent.layout.y;
+                }}
+              >
                 <Text style={styles.inputLabel}>
                   Home / Office Address for Sample Collection *
                 </Text>
@@ -383,6 +533,7 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
                   style={[styles.textInput, styles.addressInput]}
                   value={address}
                   onChangeText={setAddress}
+                  onFocus={() => scrollToField("address")}
                   placeholder="Street address, flat / house number, pincode"
                   placeholderTextColor="#94A3B8"
                   multiline
@@ -405,7 +556,10 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
           <View style={styles.footerRow}>
             <TouchableOpacity
               style={styles.cancelBtn}
-              onPress={onClose}
+              onPress={() => {
+                Keyboard.dismiss();
+                onClose();
+              }}
               activeOpacity={0.7}
             >
               <Text style={styles.cancelBtnText}>Cancel</Text>
@@ -435,6 +589,7 @@ export const BookBiomarkerTestModal: React.FC<BookBiomarkerTestModalProps> = ({
             </TouchableOpacity>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -446,14 +601,22 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(15, 23, 42, 0.72)",
     justifyContent: "flex-end",
   },
+  backdropDismissArea: {
+    flex: 1,
+    minHeight: 16,
+  },
+  keyboardAvoidWrap: {
+    flex: 1,
+    width: "100%",
+    justifyContent: "flex-end",
+  },
   modalContent: {
     backgroundColor: "#FFFFFF",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    maxHeight: "90%",
     paddingTop: 20,
     paddingHorizontal: 20,
-    paddingBottom: 28,
+    overflow: "hidden",
   },
   headerRow: {
     flexDirection: "row",
@@ -462,6 +625,7 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: "#F1F5F9",
+    flexShrink: 0,
   },
   headerTitleGroup: {
     flex: 1,
@@ -502,6 +666,7 @@ const styles = StyleSheet.create({
   },
   scrollArea: {
     marginTop: 12,
+    flexShrink: 1,
   },
   scrollContent: {
     paddingBottom: 16,
@@ -755,6 +920,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: "#F1F5F9",
+    flexShrink: 0,
   },
   cancelBtn: {
     paddingVertical: 12,

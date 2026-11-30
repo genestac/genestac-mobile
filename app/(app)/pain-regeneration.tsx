@@ -1,14 +1,15 @@
 // app/(app)/pain-regeneration.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  RefreshControl,
   Alert,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import TopNavbar from '@/components/dashboard/TopNavbar';
 import { CategoryCards } from '@/components/CategoryCards';
@@ -22,65 +23,92 @@ import { supabase } from '@/lib/supabase';
 import {
   BodyRegionId,
   PatientPainMap,
+  PatientPainProfile,
   ClinicalAssessment,
-  PainOutcomeVisit,
   TreatmentOutcome,
   AICClinicalSummaryResult,
   loadPainMapsSupabase,
   savePainMapSupabase,
+  deletePainMapSupabase,
+  loadPatientPainProfilesSupabase,
+  savePatientPainProfileSupabase,
+  deletePatientPainProfileSupabase,
   loadTreatmentOutcomesSupabase,
   saveTreatmentOutcomeSupabase,
-  loadPainVisits,
-  savePainVisit,
+  deleteTreatmentOutcomeSupabase,
+  fetchClinicalPainTreatmentPlansFromDb,
+  clearPainLocalStorage,
   generateAIClinicalSummary,
-  BODY_REGIONS,
+  getBodyRegionLabels,
+  buildPainAssessmentQueryText,
 } from '@/lib/painMap';
-
-const PAIN_REGENERATION_PLANS = [
-  'Knee and joint pain',
-  'Back and neck pain',
-  'Sports injuries',
-  'Arthritis',
-  'Physiotherapy',
-  'PRP and approved regenerative procedures',
-  'Post-surgical rehabilitation',
-];
 
 type PainModuleView = 'map' | 'outcomes' | 'compact';
 
 export default function PainRegenerationScreen() {
   const [painView, setPainView] = useState<PainModuleView>('map');
-  const [selectedRegions, setSelectedRegions] = useState<BodyRegionId[]>(['left_knee']);
+  const [selectedRegions, setSelectedRegions] = useState<BodyRegionId[]>([]);
   
   const [painMaps, setPainMaps] = useState<PatientPainMap[]>([]);
-  const [visits, setVisits] = useState<PainOutcomeVisit[]>([]);
+  const [painProfiles, setPainProfiles] = useState<PatientPainProfile[]>([]);
   const [outcomes, setOutcomes] = useState<TreatmentOutcome[]>([]);
+  const [treatmentPlans, setTreatmentPlans] = useState<string[]>([]);
   
   const [aiSummaryModalVisible, setAiSummaryModalVisible] = useState(false);
   const [aiSummaryResult, setAiSummaryResult] = useState<AICClinicalSummaryResult | null>(null);
+  const [aiSummaryContext, setAiSummaryContext] = useState<{
+    map: PatientPainMap;
+    regions: BodyRegionId[];
+    labels: string[];
+  } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [isUserPrimaryGoal, setIsUserPrimaryGoal] = useState(false);
   const painGoalInfo = getPrimaryGoalInfo('Pain & Regeneration');
 
-  useEffect(() => {
-    async function initData() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        const goal = await fetchUserPrimaryGoal(session.user.id);
-        const isGoal = !!goal && (goal.toLowerCase().includes('pain') || goal.toLowerCase().includes('regeneration'));
-        setIsUserPrimaryGoal(isGoal);
-      }
-      const maps = await loadPainMapsSupabase();
-      const vList = await loadPainVisits();
-      const oList = await loadTreatmentOutcomesSupabase();
-      setPainMaps(maps);
-      setVisits(vList);
-      setOutcomes(oList);
-      if (maps.length > 0) {
-        setSelectedRegions([maps[0].body_region]);
-      }
+  const loadData = useCallback(async (resetSelection = false) => {
+    // Clear legacy local storage cache so Supabase DB is the sole source of truth
+    await clearPainLocalStorage();
+
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user) {
+      const goal = await fetchUserPrimaryGoal(session.user.id);
+      const isGoal = !!goal && (goal.toLowerCase().includes('pain') || goal.toLowerCase().includes('regeneration'));
+      setIsUserPrimaryGoal(isGoal);
     }
-    initData();
+    const [maps, profileQueries, oList, dbPlans] = await Promise.all([
+      loadPainMapsSupabase(),
+      loadPatientPainProfilesSupabase(),
+      loadTreatmentOutcomesSupabase(),
+      fetchClinicalPainTreatmentPlansFromDb(),
+    ]);
+    setPainMaps(maps);
+    setPainProfiles(profileQueries);
+    setOutcomes(oList);
+    setTreatmentPlans(dbPlans);
+    if (resetSelection) {
+      // Keep body map unselected for clean new assessment entry
+      setSelectedRegions([]);
+    }
   }, []);
+
+  useEffect(() => {
+    loadData(true);
+  }, [loadData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData(false);
+    }, [loadData])
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadData(true);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadData]);
 
   const handleToggleRegion = (regionId: BodyRegionId) => {
     setSelectedRegions((prev) => {
@@ -100,33 +128,92 @@ export default function PainRegenerationScreen() {
     map: PatientPainMap,
     assessment: ClinicalAssessment,
     allRegions?: BodyRegionId[]
-  ) => {
-    const regionsToSave = allRegions && allRegions.length > 0 ? allRegions : [map.body_region];
-
-    for (const rId of regionsToSave) {
-      const rLabel = BODY_REGIONS.find((r) => r.id === rId)?.label || rId;
-      await savePainMapSupabase({
-        ...map,
-        id: `pm-${Date.now()}-${rId}`,
-        body_region: rId,
-        body_region_label: rLabel,
-        additional_regions: regionsToSave.length > 1 ? regionsToSave : undefined,
-      });
+  ): Promise<boolean> => {
+    let regionsToSave: BodyRegionId[] = [];
+    if (allRegions && allRegions.length > 0) {
+      regionsToSave = allRegions;
+    } else if (Array.isArray(map.body_region)) {
+      regionsToSave = map.body_region as BodyRegionId[];
+    } else if (map.body_region) {
+      regionsToSave = [map.body_region as BodyRegionId];
     }
 
-    const updatedMaps = await loadPainMapsSupabase();
-    const updatedOutcomes = await loadTreatmentOutcomesSupabase();
-    setPainMaps(updatedMaps);
-    setOutcomes(updatedOutcomes);
+    if (regionsToSave.length === 0) {
+      Alert.alert(
+        'Select Pain Area',
+        'Please select at least one pain area on the body map before submitting.'
+      );
+      return false;
+    }
 
-    const regionNames = regionsToSave
-      .map((rId) => BODY_REGIONS.find((r) => r.id === rId)?.label || rId)
-      .join(', ');
+    const labelsToSave = getBodyRegionLabels(regionsToSave);
+
+    // Save a single assessment row with array of body_region and body_region_label (always pending on submit)
+    const saved = await savePainMapSupabase({
+      ...map,
+      status: 'pending',
+      body_region: regionsToSave,
+      body_region_label: labelsToSave,
+      additional_regions: regionsToSave.length > 1 ? regionsToSave : undefined,
+    });
+
+    if (!saved) {
+      return false;
+    }
+
+    // Store the pain assessment query inside patient_pain_profiles
+    await savePatientPainProfileSupabase({
+      pain_map_id: saved.id,
+      query_source: 'pain_assessment',
+      query_title: `Pain Assessment: ${labelsToSave.join(', ')}`,
+      query_text: buildPainAssessmentQueryText(saved, labelsToSave),
+      body_regions: regionsToSave,
+      body_region_labels: labelsToSave,
+      pain_score: map.pain_score,
+      pain_types: Array.isArray(map.pain_type) ? map.pain_type : [],
+      duration: map.duration,
+      aggravating_factors: Array.isArray(map.aggravating_factors) ? map.aggravating_factors : [],
+      status: 'pending',
+      metadata: {
+        notes: map.notes || null,
+        diagnosis: assessment.diagnosis || null,
+      },
+    });
+
+    const [updatedMaps, updatedProfiles] = await Promise.all([
+      loadPainMapsSupabase(),
+      loadPatientPainProfilesSupabase(),
+    ]);
+    setPainMaps(updatedMaps);
+    setPainProfiles(updatedProfiles);
+    // Clear selected regions on body map for new entry
+    setSelectedRegions([]);
+
+    const regionNames = labelsToSave.join(', ');
 
     Alert.alert(
       'Pain Assessment Saved',
       `Assessment recorded for ${regionsToSave.length} ${regionsToSave.length === 1 ? 'area' : 'areas'} (${regionNames}) successfully.`
     );
+    return true;
+  };
+
+  const handleDeletePainMap = async (mapId: string) => {
+    const success = await deletePainMapSupabase(mapId);
+    if (success) {
+      const updatedMaps = await loadPainMapsSupabase();
+      setPainMaps(updatedMaps);
+      Alert.alert('Entry Deleted', 'Pain map record removed from database.');
+    }
+  };
+
+  const handleDeletePainProfile = async (profileId: string) => {
+    const success = await deletePatientPainProfileSupabase(profileId);
+    if (success) {
+      const updatedProfiles = await loadPatientPainProfilesSupabase();
+      setPainProfiles(updatedProfiles);
+      Alert.alert('Query Deleted', 'Pain profile query removed from database.');
+    }
   };
 
   const handleGenerateAISummary = (
@@ -134,18 +221,47 @@ export default function PainRegenerationScreen() {
     assessment: ClinicalAssessment,
     allRegions?: BodyRegionId[]
   ) => {
-    const summaryResult = generateAIClinicalSummary(map, assessment, visits, allRegions);
-    setAiSummaryResult(summaryResult);
-    setAiSummaryModalVisible(true);
-  };
+    const summaryResult = generateAIClinicalSummary(map, assessment, allRegions);
+    const regions: BodyRegionId[] =
+      allRegions && allRegions.length > 0
+        ? allRegions
+        : Array.isArray(map.body_region)
+        ? (map.body_region as BodyRegionId[])
+        : map.body_region
+        ? [map.body_region as BodyRegionId]
+        : [];
+    const regionLabels = getBodyRegionLabels(regions);
 
-  const handleAddVisit = async (newVisit: PainOutcomeVisit) => {
-    const updatedVisits = await savePainVisit(newVisit);
-    setVisits(updatedVisits);
-    Alert.alert(
-      'Outcome Logged',
-      `Progress entry for "${newVisit.visit_name}" added.`
-    );
+    setAiSummaryResult(summaryResult);
+    setAiSummaryContext({ map, regions, labels: regionLabels });
+    setAiSummaryModalVisible(true);
+
+    // Persist generated AI clinical assessment query to patient_pain_profiles
+    savePatientPainProfileSupabase({
+      query_source: 'ai_assessment',
+      query_title: `AI Pain Assessment: ${regionLabels.join(', ') || 'General'}`,
+      query_text: summaryResult.summary,
+      body_regions: regions,
+      body_region_labels: regionLabels,
+      pain_score: map.pain_score,
+      pain_types: Array.isArray(map.pain_type) ? map.pain_type : [],
+      duration: map.duration,
+      aggravating_factors: Array.isArray(map.aggravating_factors) ? map.aggravating_factors : [],
+      ai_summary: summaryResult.summary,
+      ai_risk_level: summaryResult.riskLevel,
+      ai_recommendations: summaryResult.recommendations,
+      ai_alerts: summaryResult.alerts,
+      status: 'pending',
+      metadata: {
+        notes: map.notes || null,
+      },
+    })
+      .then((savedProfile) => {
+        if (savedProfile) {
+          loadPatientPainProfilesSupabase().then(setPainProfiles);
+        }
+      })
+      .catch(() => {});
   };
 
   const handleAddOutcome = async (outcomeData: Omit<TreatmentOutcome, 'id' | 'user_id'>) => {
@@ -155,31 +271,38 @@ export default function PainRegenerationScreen() {
     Alert.alert('Outcome Saved', 'Treatment outcome record saved to Supabase.');
   };
 
+  const handleDeleteOutcome = async (outcomeId: string) => {
+    await deleteTreatmentOutcomeSupabase(outcomeId);
+    const updatedOutcomes = await loadTreatmentOutcomesSupabase();
+    setOutcomes(updatedOutcomes);
+    Alert.alert('Outcome Removed', 'Treatment outcome record deleted from Supabase.');
+  };
+
   return (
     <View style={styles.rootContainer}>
       <TopNavbar userName="User" />
 
-      {/* Header Navigation */}
+      {/* Header Navigation: Left-aligned Category Heading */}
       <View style={styles.subHeaderNavRow}>
-        {!isUserPrimaryGoal ? (
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.push('/(app)')}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="arrow-back" size={18} color="#0F172A" />
-            <Text style={styles.backButtonText}>Back</Text>
-          </TouchableOpacity>
-        ) : (
-          <View style={{ width: 8 }} />
-        )}
-        
-        <View style={styles.headerCategoryPill}>
-          <Ionicons name="fitness-outline" size={14} color="#DC2626" />
-          <Text style={styles.headerCategoryTitle}>Pain & Regeneration</Text>
+        <View style={styles.subHeaderLeft}>
+          {!isUserPrimaryGoal && (
+            <TouchableOpacity
+              style={styles.backButton}
+              onPress={() => router.push('/(app)')}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="arrow-back" size={18} color="#0F172A" />
+              <Text style={styles.backButtonText}>Back</Text>
+            </TouchableOpacity>
+          )}
+
+          <View style={styles.headerCategoryPill}>
+            <Ionicons name="fitness-outline" size={14} color="#DC2626" />
+            <Text style={styles.headerCategoryTitle}>Pain & Regeneration</Text>
+          </View>
         </View>
 
-        {isUserPrimaryGoal ? (
+        {isUserPrimaryGoal && (
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => router.push('/(app)/dashboard/profile')}
@@ -188,12 +311,21 @@ export default function PainRegenerationScreen() {
             <Ionicons name="person-outline" size={16} color="#DC2626" />
             <Text style={[styles.backButtonText, { color: '#DC2626' }]}>Profile</Text>
           </TouchableOpacity>
-        ) : (
-          <View style={{ width: 8 }} />
         )}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={['#DC2626']}
+            tintColor="#DC2626"
+          />
+        }
+      >
         {/* Featured Interactive Digital Pain Map & Clinical Module */}
         <View style={styles.featuredModuleCard}>
           <View style={styles.featuredHeaderRow}>
@@ -273,7 +405,7 @@ export default function PainRegenerationScreen() {
                 selectedRegions={selectedRegions}
                 onToggleRegion={handleToggleRegion}
                 onClearRegions={handleClearRegions}
-                painScore={painMaps[0]?.pain_score || 8}
+                painScore={painMaps[0]?.pain_score || 0}
               />
 
               <PainAssessmentForm
@@ -287,10 +419,14 @@ export default function PainRegenerationScreen() {
           {painView === 'outcomes' && (
             <View style={styles.moduleInnerContent}>
               <OutcomeTracker
-                visits={visits}
+                painMaps={painMaps}
+                painProfiles={painProfiles}
                 outcomes={outcomes}
-                onAddVisit={handleAddVisit}
+                onDeletePainMap={handleDeletePainMap}
+                onDeletePainProfile={handleDeletePainProfile}
                 onAddOutcome={handleAddOutcome}
+                onDeleteOutcome={handleDeleteOutcome}
+                onSwitchToMap={() => setPainView('map')}
               />
             </View>
           )}
@@ -299,7 +435,17 @@ export default function PainRegenerationScreen() {
             <View style={styles.compactBanner}>
               <Ionicons name="checkmark-circle-outline" size={16} color="#DC2626" />
               <Text style={styles.compactBannerText}>
-                Active Pain Assessment: Left Knee (8/10 Pain Score) — 3 Visits Tracked.
+                {painMaps.length > 0
+                  ? `Pain Assessment: ${
+                      Array.isArray(painMaps[0].body_region_label)
+                        ? painMaps[0].body_region_label.join(', ')
+                        : painMaps[0].body_region_label
+                    } (${painMaps[0].pain_score}/10 Pain Score • Status: ${
+                      painMaps[0].status || 'pending'
+                    }).`
+                  : painProfiles.length > 0
+                  ? `${painProfiles[0].query_title} • Status: ${painProfiles[0].status || 'pending'}.`
+                  : 'No pain assessment recorded.'}
               </Text>
               <TouchableOpacity onPress={() => setPainView('map')}>
                 <Text style={styles.compactOpenLink}>Open Pain Map →</Text>
@@ -309,17 +455,19 @@ export default function PainRegenerationScreen() {
         </View>
 
         {/* ORIGINAL PAIN & REGENERATION CATEGORY CARDS & CONSULTATIONS */}
-        <CategoryCards
-          categoryTitle="Pain & Regenerative"
-          categoryTagline="Joint relief, stem cell therapy & tissue regeneration strategies."
-          consultationSubtitle="Book a consultation with pain management specialists & orthopedic regenerative doctors."
-          productsSubtitle="Shop collagen peptides, joint recovery formulas, topical gels & support braces."
-          accentColor="#DC2626"
-          consultationIcon="medkit"
-          productsIcon="cart"
-          treatmentPlans={PAIN_REGENERATION_PLANS}
-          scrollEnabled={false}
-        />
+        <View style={styles.categoryCardsSection}>
+          <CategoryCards
+            categoryTitle="Pain & Regenerative"
+            categoryTagline="Joint relief, stem cell therapy & tissue regeneration strategies."
+            consultationSubtitle="Book a consultation with pain management specialists & orthopedic regenerative doctors."
+            productsSubtitle="Shop collagen peptides, joint recovery formulas, topical gels & support braces."
+            accentColor="#DC2626"
+            consultationIcon="medkit"
+            productsIcon="cart"
+            treatmentPlans={treatmentPlans}
+            scrollEnabled={false}
+          />
+        </View>
       </ScrollView>
 
       {/* AI Clinical Summary Modal */}
@@ -328,10 +476,31 @@ export default function PainRegenerationScreen() {
         onClose={() => setAiSummaryModalVisible(false)}
         result={aiSummaryResult}
         onRequestDoctor={() => {
-          Alert.alert(
-            'Specialist Consultation',
-            'Scroll down to book an orthopedic or pain management doctor.'
-          );
+          const contextPayload = aiSummaryContext
+            ? JSON.stringify({
+                regions: aiSummaryContext.regions,
+                labels: aiSummaryContext.labels,
+                painScore: aiSummaryContext.map.pain_score,
+                painTypes: aiSummaryContext.map.pain_type,
+                duration: aiSummaryContext.map.duration,
+                aggravatingFactors: aiSummaryContext.map.aggravating_factors,
+                aiSummary: aiSummaryResult?.summary || null,
+                aiRiskLevel: aiSummaryResult?.riskLevel || null,
+                aiRecommendations: aiSummaryResult?.recommendations || [],
+                aiAlerts: aiSummaryResult?.alerts || [],
+              })
+            : undefined;
+
+          router.push({
+            pathname: '/(app)/consultation',
+            params: {
+              category: 'Pain & Regenerative',
+              concern:
+                aiSummaryResult?.summary ||
+                'Orthopedic & Pain Management Specialist Evaluation',
+              ...(contextPayload ? { painContext: contextPayload } : {}),
+            },
+          } as any);
         }}
       />
 
@@ -353,6 +522,11 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+  },
+  subHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   backButton: {
     flexDirection: 'row',
@@ -386,6 +560,10 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 40,
+  },
+  categoryCardsSection: {
+    paddingHorizontal: 16,
+    marginTop: 8,
   },
   featuredModuleCard: {
     backgroundColor: '#FFFFFF',

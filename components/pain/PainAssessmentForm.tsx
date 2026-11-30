@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   TextInput,
   PanResponder,
+  Alert,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -26,7 +27,7 @@ interface PainAssessmentFormProps {
     map: PatientPainMap,
     assessment: ClinicalAssessment,
     allRegions?: BodyRegionId[]
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
   onGenerateAISummary: (
     map: PatientPainMap,
     assessment: ClinicalAssessment,
@@ -176,31 +177,19 @@ export const PainAssessmentForm: React.FC<PainAssessmentFormProps> = ({
   onSubmitAssessment,
   onGenerateAISummary,
 }) => {
-  const [painScore, setPainScore] = useState<number>(8);
-  const [selectedPainTypes, setSelectedPainTypes] = useState<PainType[]>([
-    "Sharp",
-    "Burning",
-  ]);
-  const [duration, setDuration] = useState<PainDuration>("3_months");
-  const [selectedFactors, setSelectedFactors] = useState<AggravatingFactor[]>([
-    "walking",
-    "stairs",
-  ]);
-  const [notes, setNotes] = useState<string>(
-    "Pain increases during stair climbing or prolonged walking.",
-  );
+  const [painScore, setPainScore] = useState<number>(0);
+  const [selectedPainTypes, setSelectedPainTypes] = useState<PainType[]>([]);
+  const [duration, setDuration] = useState<PainDuration>("1_week");
+  const [selectedFactors, setSelectedFactors] = useState<AggravatingFactor[]>([]);
+  const [notes, setNotes] = useState<string>("");
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   const activeRegions: BodyRegionId[] =
-    selectedRegions !== undefined && selectedRegions.length > 0
+    selectedRegions !== undefined
       ? selectedRegions
       : selectedRegion
       ? [selectedRegion]
-      : ["left_knee"];
-
-  const primaryRegion = activeRegions[0] || "left_knee";
-  const allRegionLabels = activeRegions
-    .map((rId) => BODY_REGIONS.find((r) => r.id === rId)?.label || rId)
-    .join(", ");
+      : [];
 
   const togglePainType = (type: PainType) => {
     if (selectedPainTypes.includes(type)) {
@@ -236,39 +225,69 @@ export const PainAssessmentForm: React.FC<PainAssessmentFormProps> = ({
     map: PatientPainMap;
     assessment: ClinicalAssessment;
   } => {
+    const activeRegionLabels = activeRegions.map(
+      (rId) => BODY_REGIONS.find((r) => r.id === rId)?.label || rId
+    );
+
     const map: PatientPainMap = {
       id: `pm-${Date.now()}`,
-      body_region: primaryRegion,
-      body_region_label: allRegionLabels,
+      body_region: activeRegions,
+      body_region_label: activeRegionLabels,
       additional_regions: activeRegions.length > 1 ? activeRegions : undefined,
       pain_score: painScore,
       pain_type: selectedPainTypes,
       duration: duration,
       aggravating_factors: selectedFactors,
       notes: notes,
+      status: "pending",
       created_at: new Date().toISOString(),
     };
 
     const assessment: ClinicalAssessment = {
       id: `pa-${Date.now()}`,
-      diagnosis: "",
-      flexion_degrees: 95,
-      extension_degrees: 5,
-      walking_distance_meters: 200,
-      stairs_difficulty: true,
-      squat_difficulty: true,
+      diagnosis: activeRegionLabels.join(", "),
+      stairs_difficulty: selectedFactors.includes("stairs"),
+      squat_difficulty: selectedFactors.includes("sitting") || selectedFactors.includes("stairs"),
       created_at: new Date().toISOString(),
     };
 
     return { map, assessment };
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (isSubmitting) return;
+    if (activeRegions.length === 0) {
+      Alert.alert(
+        "Select Pain Area",
+        "Please tap and select at least one pain area on the body map above before submitting."
+      );
+      return;
+    }
     const { map, assessment } = buildCurrentObjects();
-    onSubmitAssessment(map, assessment, activeRegions);
+    setIsSubmitting(true);
+    try {
+      const saved = await onSubmitAssessment(map, assessment, activeRegions);
+      if (saved === false) return;
+
+      // Reset all form fields back to empty for a new entry
+      setPainScore(0);
+      setSelectedPainTypes([]);
+      setDuration("1_week");
+      setSelectedFactors([]);
+      setNotes("");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleAISummary = () => {
+    if (activeRegions.length === 0) {
+      Alert.alert(
+        "Select Pain Area",
+        "Please select at least one pain area on the body map above to generate AI summary."
+      );
+      return;
+    }
     const { map, assessment } = buildCurrentObjects();
     onGenerateAISummary(map, assessment, activeRegions);
   };
@@ -284,15 +303,21 @@ export const PainAssessmentForm: React.FC<PainAssessmentFormProps> = ({
           </Text>
         </View>
         <View style={styles.targetAreasChips}>
-          {activeRegions.map((rId) => {
-            const label = BODY_REGIONS.find((r) => r.id === rId)?.label || rId;
-            return (
-              <View key={rId} style={styles.targetAreaChip}>
-                <View style={[styles.targetDot, { backgroundColor: getScoreColor(painScore) }]} />
-                <Text style={styles.targetAreaChipText}>{label}</Text>
-              </View>
-            );
-          })}
+          {activeRegions.length === 0 ? (
+            <Text style={{ fontSize: 11, color: '#94A3B8', fontStyle: 'italic', paddingVertical: 2 }}>
+              Tap body areas on the map above to select pain points
+            </Text>
+          ) : (
+            activeRegions.map((rId) => {
+              const label = BODY_REGIONS.find((r) => r.id === rId)?.label || rId;
+              return (
+                <View key={rId} style={styles.targetAreaChip}>
+                  <View style={[styles.targetDot, { backgroundColor: getScoreColor(painScore) }]} />
+                  <Text style={styles.targetAreaChipText}>{label}</Text>
+                </View>
+              );
+            })
+          )}
         </View>
       </View>
 
@@ -448,12 +473,15 @@ export const PainAssessmentForm: React.FC<PainAssessmentFormProps> = ({
       {/* Action Footer Buttons */}
       <View style={styles.actionRow}>
         <TouchableOpacity
-          style={styles.primarySaveBtn}
+          style={[styles.primarySaveBtn, isSubmitting && { opacity: 0.7 }]}
           onPress={handleSave}
+          disabled={isSubmitting}
           activeOpacity={0.8}
         >
           <Ionicons name="save" size={16} color="#FFFFFF" />
-          <Text style={styles.primarySaveBtnText}>Submit</Text>
+          <Text style={styles.primarySaveBtnText}>
+            {isSubmitting ? "Submitting..." : "Submit"}
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
